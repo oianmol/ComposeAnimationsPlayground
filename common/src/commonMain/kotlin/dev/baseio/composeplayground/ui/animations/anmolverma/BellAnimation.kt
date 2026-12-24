@@ -19,42 +19,61 @@ import dev.baseio.common.PainterRes
 import dev.baseio.composeplayground.contributors.AnmolVerma
 
 /**
- * https://twitter.com/ritikaagrawal08/status/1500391227946336260?s=21
+ * A ringing notification bell: the bell sways from its top hinge while the clapper swings
+ * with a smaller, out-of-phase motion, giving a "ding-ding" feel.
+ *
+ * Techniques:
+ * - [animateFloatAsState] driven by [keyframes] specs (one per moving part) so a single state
+ *   flip plays a full hand-tuned sway sequence.
+ * - [graphicsLayer] rotation with a custom [TransformOrigin] (top-center) so the bell pivots
+ *   from its hanger instead of its center.
+ *
+ * Plays once on first composition; tap the bell or "Repeat Animation!" to ring it again.
+ *
+ * Inspired by https://twitter.com/ritikaagrawal08/status/1500391227946336260?s=21
  */
 @Composable
-fun BellAnimation(modifier: Modifier) {
+fun BellAnimation(modifier: Modifier = Modifier) {
   Surface(modifier.background(MaterialTheme.colors.background)) {
 
-    var needsAnimate by remember {
+    var bellState by remember {
       mutableStateOf(NotificationBellDefinition.NotificationBellState.BellIdle)
     }
 
+    // Each toggle changes the target value, which replays the keyframes towards the new target.
+    fun toggleBell() {
+      bellState = if (isBellMoveMode(bellState)) {
+        NotificationBellDefinition.NotificationBellState.BellIdle
+      } else {
+        NotificationBellDefinition.NotificationBellState.BellMove
+      }
+    }
+
     val swayAnim by animateFloatAsState(
-      targetValue = if (isBellMoveMode(needsAnimate)) 1f else 0f,
+      targetValue = if (isBellMoveMode(bellState)) 1f else 0f,
       animationSpec = NotificationBellDefinition.swayAnimation
     )
 
     val swayAnimReverse by animateFloatAsState(
-      targetValue = if (isBellMoveMode(needsAnimate)) 1f else 0f,
+      targetValue = if (isBellMoveMode(bellState)) 1f else 0f,
       animationSpec = NotificationBellDefinition.swayReverse
     )
 
-    LaunchedEffect(true) {
-      needsAnimate =
-        if (isBellMoveMode(needsAnimate)) NotificationBellDefinition.NotificationBellState.BellIdle else NotificationBellDefinition.NotificationBellState.BellMove
+    // Ring once when the screen first appears.
+    LaunchedEffect(Unit) {
+      toggleBell()
     }
 
     val containerHeight = 120.dp
-    val height = 100.dp
+    val bellIconSize = 100.dp
 
+    // The clapper column is a transparent spacer (90%) followed by the red clapper (10%), so the
+    // whole column rotates around the container center while the clapper sits at the bell's rim.
     val clapperHeight = containerHeight.times(0.9f)
     val bellHeight = containerHeight.times(0.1f)
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Button(onClick = {
-        needsAnimate =
-          if (isBellMoveMode(needsAnimate)) NotificationBellDefinition.NotificationBellState.BellIdle else NotificationBellDefinition.NotificationBellState.BellMove
-      }) {
+      Button(onClick = { toggleBell() }) {
         Text(text = "Repeat Animation!")
       }
 
@@ -62,17 +81,10 @@ fun BellAnimation(modifier: Modifier) {
         Modifier
           .size(containerHeight)
           .align(Alignment.CenterHorizontally)
-          .clickable {
-            needsAnimate =
-              if (isBellMoveMode(needsAnimate)) NotificationBellDefinition.NotificationBellState.BellIdle else NotificationBellDefinition.NotificationBellState.BellMove
-
-          }
+          .clickable { toggleBell() }
       ) {
-
-        Svg(swayAnim, height,Modifier.align(Alignment.Center))
-
-        Clapper(swayAnimReverse, clapperHeight, bellHeight, swayAnim,Modifier.align(Alignment.Center))
-
+        BellIcon(swayAnim, bellIconSize, Modifier.align(Alignment.Center))
+        Clapper(swayAnimReverse, clapperHeight, bellHeight, swayAnim, Modifier.align(Alignment.Center))
       }
 
       Box(
@@ -88,14 +100,15 @@ fun BellAnimation(modifier: Modifier) {
 }
 
 @Composable
-private fun Svg(swayAnim: Float, height: Dp, modifier: Modifier) {
+private fun BellIcon(swayAnim: Float, size: Dp, modifier: Modifier) {
   Icon(
     painter = PainterRes.ic_notification_bell(),
     contentDescription = null,
     tint = if (isSystemInDarkTheme()) Color.White else Color(0xff0b0b31),
     modifier = modifier
-      .size(height)
+      .size(size)
       .graphicsLayer(
+        // Pivot from the top-center, where a real bell hangs.
         transformOrigin = TransformOrigin(0.5f, 0f),
         rotationZ = swayAnim
       )
@@ -111,9 +124,8 @@ private fun Clapper(
   modifier: Modifier
 ) {
   Column(
-    horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.graphicsLayer(
-      rotationZ = swayAnimReverse
-    )
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = modifier.graphicsLayer(rotationZ = swayAnimReverse)
   ) {
     Box(
       Modifier
@@ -138,15 +150,16 @@ private fun Clapper(
   }
 }
 
-fun isBellMoveMode(needsAnimate: NotificationBellDefinition.NotificationBellState) =
-  needsAnimate == NotificationBellDefinition.NotificationBellState.BellMove
+private fun isBellMoveMode(state: NotificationBellDefinition.NotificationBellState) =
+  state == NotificationBellDefinition.NotificationBellState.BellMove
 
-object NotificationBellDefinition {
+private object NotificationBellDefinition {
 
   enum class NotificationBellState {
     BellMove, BellIdle
   }
 
+  /** Bell body: large damped swing (degrees) that settles at rest. */
   val swayAnimation = keyframes<Float> {
     durationMillis = 1000
     -10f at 0 with LinearEasing
@@ -156,6 +169,7 @@ object NotificationBellDefinition {
     0f at 1000 with LinearEasing
   }
 
+  /** Clapper: smaller swing, opposite in phase to the bell body. */
   val swayReverse = keyframes<Float> {
     durationMillis = 1000
     5f at 0 with LinearEasing

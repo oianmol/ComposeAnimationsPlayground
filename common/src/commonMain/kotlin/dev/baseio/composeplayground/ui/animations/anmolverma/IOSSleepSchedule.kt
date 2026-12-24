@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.Icon
-import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,7 +15,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.consumeAllChanges
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -29,39 +27,45 @@ import dev.baseio.common.WindowSize
 import dev.baseio.common.getWindowSizeClass
 import dev.baseio.composeplayground.ui.animations.anmolverma.googleio2022.PaintMode
 import dev.baseio.composeplayground.ui.theme.Typography
-import kotlinx.coroutines.launch
 import kotlinx.datetime.*
 import kotlin.math.*
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
-
+/** The dial is a 24h clock: 360 degrees / 24 hours. */
 const val DEGREE_IN_HOUR = 15f
 const val MINUTES_IN_HOUR = 60
 val offGray = Color(45, 44, 46)
 val textSecondary = Color(157, 156, 167)
 
-@Composable
-fun PreviewIOSSleepSchedule() {
-    MaterialTheme() {
-        IOSSleepSchedule()
-    }
-}
+/** Near-black used for the knob track and the grip lines on the knob. */
+private val knobTrackColor = Color(1, 0, 0)
 
+/** Only the time of day matters; all times are anchored to this arbitrary date. */
+private val REFERENCE_DATE = LocalDate(2022, 1, 1)
+
+/**
+ * Recreation of the iOS Health "Sleep Schedule" bedtime/wake-up dial.
+ *
+ * Drag anywhere on the ring to rotate the whole sleep window around a 24-hour clock face; the
+ * bedtime/wake-up labels and the total sleep duration update live, with haptic feedback.
+ * Adapts between a column (phones) and a row (larger windows) layout.
+ *
+ * Techniques: `Canvas` with `drawArc` and native-canvas text for the clock numerals,
+ * `pointerInput` + `detectDragGestures` with `atan2` to map the finger position to an angle and
+ * then to a time, rotated `Box`es for tick marks, and kotlinx-datetime for the time math.
+ */
 @Composable
 fun IOSSleepSchedule() {
 
     val windowSize = getWindowSizeClass(LocalWindow.current)
-    val now = remember {
-        LocalDate(2022, 1, 1)
-    }
 
     var startTime by remember {
-        mutableStateOf(LocalDateTime(now, LocalTime(22, 0)))
+        mutableStateOf(LocalDateTime(REFERENCE_DATE, LocalTime(22, 0)))
     }
 
     var endTime by remember {
-        mutableStateOf(LocalDateTime(now.plus(1, DateTimeUnit.DAY), LocalTime(8, 0)))
+        mutableStateOf(LocalDateTime(REFERENCE_DATE.plus(1, DateTimeUnit.DAY), LocalTime(8, 0)))
     }
 
     when (windowSize) {
@@ -145,12 +149,10 @@ private fun TouchMoveControlTrack(
     endTimeUpdateInvoker: (LocalDateTime) -> Unit
 ) {
 
-    var startIconAngle by remember {
-        mutableStateOf(convertTimeToAngle(sTime))
-    }
-    var endIconAngle by remember {
-        mutableStateOf(convertTimeToAngle(enTime))
-    }
+    // Derived directly from the times (previously mirrored into state from inside onDraw,
+    // which lagged one frame and wrote state during the draw phase).
+    val startIconAngle = convertTimeToAngle(sTime)
+    val endIconAngle = convertTimeToAngle(enTime)
 
     var shapeCenter by remember {
         mutableStateOf(Offset.Zero)
@@ -160,13 +162,11 @@ private fun TouchMoveControlTrack(
         mutableStateOf(0f)
     }
 
-
-    val constraintsScope = rememberCoroutineScope()
-
     val reduceOffsetIcon = with(LocalDensity.current) {
         24.dp.toPx()
     }
 
+    // Note: Tick and Handle offsets (-110dp / -150dp) are hand-tuned against this size.
     val clockSize = 300.dp
     val clockRadiusDp = clockSize.div(2)
 
@@ -195,53 +195,40 @@ private fun TouchMoveControlTrack(
             .size(clockSize)
             .align(Alignment.Center)
             .pointerInput(Unit) {
-                constraintsScope.launch {
-                    var userTapStartAngle: Float? = null
-                    detectDragGestures(
-                        onDragEnd = {
-
-                        },
-                        onDragStart = { offset ->
-                            userTapStartAngle = getAngleAtOffset(offset, shapeCenter)
-                        },
-                        onDrag = { change, _ ->
-                            val angleAtUsersFinger = getAngleAtOffset(change.position, shapeCenter)
-                            val timeAtUsersFinger = convertAngleToLocalDateTime(angleAtUsersFinger)
-                            println("angleAtUsersFinger $angleAtUsersFinger")
-                            val elapsedTime = elapsedTime(timeAtUsersFinger, sTime)
-                            println("elapsedTime $elapsedTime")
-                            var newStartTime =
-                                sTime.toInstant(TimeZone.currentSystemDefault()).plus(elapsedTime)
-                                    .toLocalDateTime(TimeZone.currentSystemDefault())
-                            var newEndTime = enTime.toInstant(TimeZone.currentSystemDefault()).plus(elapsedTime)
+                // Note: sTime/enTime are captured from the first composition. That is fine here
+                // because the finger angle is converted to an absolute time, so
+                // newStart = sTime + (finger - sTime) == finger, and the window keeps its length.
+                detectDragGestures(
+                    onDrag = { change, _ ->
+                        val angleAtUsersFinger = getAngleAtOffset(change.position, shapeCenter)
+                        val timeAtUsersFinger = convertAngleToLocalDateTime(angleAtUsersFinger)
+                        val elapsedTime = elapsedTime(timeAtUsersFinger, sTime)
+                        var newStartTime =
+                            sTime.toInstant(TimeZone.currentSystemDefault()).plus(elapsedTime)
                                 .toLocalDateTime(TimeZone.currentSystemDefault())
+                        var newEndTime = enTime.toInstant(TimeZone.currentSystemDefault()).plus(elapsedTime)
+                            .toLocalDateTime(TimeZone.currentSystemDefault())
 
-                            if (newEndTime.date.dayOfMonth > newStartTime.date.dayOfMonth) {
-                                newStartTime = newStartTime.toInstant(TimeZone.currentSystemDefault()).minus(
-                                    1,
-                                    DateTimeUnit.DAY, TimeZone.currentSystemDefault()
-                                ).toLocalDateTime(TimeZone.currentSystemDefault())
-                                newEndTime = newEndTime.toInstant(TimeZone.currentSystemDefault()).minus(
-                                    1,
-                                    DateTimeUnit.DAY, TimeZone.currentSystemDefault()
-                                ).toLocalDateTime(TimeZone.currentSystemDefault())
-                            }
+                        if (newEndTime.date.dayOfMonth > newStartTime.date.dayOfMonth) {
+                            newStartTime = newStartTime.toInstant(TimeZone.currentSystemDefault()).minus(
+                                1,
+                                DateTimeUnit.DAY, TimeZone.currentSystemDefault()
+                            ).toLocalDateTime(TimeZone.currentSystemDefault())
+                            newEndTime = newEndTime.toInstant(TimeZone.currentSystemDefault()).minus(
+                                1,
+                                DateTimeUnit.DAY, TimeZone.currentSystemDefault()
+                            ).toLocalDateTime(TimeZone.currentSystemDefault())
+                        }
 
-                            startTimeUpdateInvoker.invoke(newStartTime)
-                            endTimeUpdateInvoker.invoke(newEndTime)
-                            println("updatedStartTime $newStartTime")
-                            println("updatedEndTime $newEndTime")
+                        startTimeUpdateInvoker.invoke(newStartTime)
+                        endTimeUpdateInvoker.invoke(newEndTime)
 
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            change.consumeAllChanges()
-
-                        })
-                }
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        change.consume()
+                    })
             }, onDraw = {
             shapeCenter = center
             radius = size.minDimension / 2
-            startIconAngle = convertTimeToAngle(sTime)
-            endIconAngle = convertTimeToAngle(enTime)
             val sweepAngle = getSweepAngle(sTime, enTime, endIconAngle, startIconAngle)
             drawRotatingKnob(
                 startIconAngle,
@@ -307,15 +294,7 @@ private fun BoxScope.StartEndIcon(
     }
 }
 
-private fun correctEndTimeNotConcerningDay(
-    timeAtTouchScroll: LocalDateTime?,
-    endTimeValue: LocalDateTime
-) = if (timeAtTouchScroll!!.compareTo(endTimeValue) < 0) {
-    endTimeValue.toInstant(TimeZone.currentSystemDefault()).minus(1, DateTimeUnit.DAY, TimeZone.currentSystemDefault())
-} else {
-    endTimeValue.toInstant(TimeZone.currentSystemDefault())
-}
-
+/** Angle covered by the sleep window, going clockwise from bedtime to wake-up (wrapping past midnight). */
 private fun getSweepAngle(
     startTimeValue: LocalDateTime,
     endTimeValue: LocalDateTime,
@@ -337,44 +316,31 @@ private fun getSweepAngle(
     }
 }
 
+/** Canvas arcs start at 3 o'clock; the dial's 0 degrees (midnight) is at 12 o'clock. */
 fun Float.asCanvasArcStartAngle(): Float {
     return this.minus(90f)
 }
 
-private fun Float.adjustWhenLessThanZero(): Float {
-    return if (this < 0) {
-        360.plus(this)
-    } else {
-        this
-    }
-}
-
-private fun Float.adjustWithin360(): Float {
-    // adjust the angle
-    return if (this > 360) {
-        this.minus(360)
-    } else {
-        this
-    }
-
-}
-
-fun Float.fixArcThreeOClock(): Float = this.plus(90f)
-
-
+/**
+ * Grip lines on the knob: one line every 3 degrees of the sweep, skipping a few at each end
+ * so they don't overlap the bed/alarm icons. The container is rotated to the bedtime angle.
+ * Children are centered and pushed out by a fixed offset, so the container size only
+ * defines the rotation pivot (the dial center).
+ */
 @Composable
 private fun BoxScope.DrawHandleLinesOnTheKnob(
-    clockSize: Dp,
+    clockRadius: Dp,
     knobTrackStrokeWidth: Float,
     endAngle: Float,
     startAngle: Float
 ) {
     val handleLinesCount = endAngle.div(3).toInt()
+    val halfTrackWidth = with(LocalDensity.current) { knobTrackStrokeWidth.div(2).toDp() }
     Box(
         modifier = Modifier
             .rotate(startAngle)
             .align(Alignment.Center)
-            .size(clockSize.plus(knobTrackStrokeWidth.div(2).dp))
+            .size(clockRadius.plus(halfTrackWidth))
     ) {
         repeat(handleLinesCount) {
             if (it > 3 && it < handleLinesCount.minus(3)) {
@@ -384,12 +350,13 @@ private fun BoxScope.DrawHandleLinesOnTheKnob(
     }
 }
 
+/** 120 tick marks (every 12 minutes); every 5th tick (hourly) is longer. */
 @Composable
-private fun BoxScope.DrawTicks(clockSize: Dp) {
+private fun BoxScope.DrawTicks(clockRadius: Dp) {
     Box(
         modifier = Modifier
             .align(Alignment.Center)
-            .size(clockSize)
+            .size(clockRadius)
     ) {
         repeat(120) {
             Tick(it)
@@ -408,7 +375,7 @@ fun BoxScope.Handle(handle: Int, totalAngle: Float, handleLinesCount: Int) {
             .height(14.dp)
             .rotate(angle)
             .offset(0.dp, (-150).dp)
-            .background(Color(1, 0, 0).copy(alpha = 0.6f))
+            .background(knobTrackColor.copy(alpha = 0.6f))
     )
 
 }
@@ -436,21 +403,22 @@ private fun KnobIcon(
     angleKnob: Float,
     radius: Float
 ) {
-    val angleKnob =
-        angleKnob.minus(90f)// .minus(90f),fix startAngle - Starting angle in degrees. 0 represents 3 o'clock
-    // start icon offset
-    val iconX = (shapeCenter.x + cos(angleKnob.toDouble().toRadians()) * radius).toFloat()
-    val iconY = (shapeCenter.y + sin(angleKnob.toDouble().toRadians()) * radius).toFloat()
+    // Shift by -90 degrees because trig angle 0 is at 3 o'clock, but the dial's 0 is at 12 o'clock.
+    val trigAngle = angleKnob.minus(90f)
+    // Polar to cartesian: point on the ring at trigAngle.
+    val iconX = (shapeCenter.x + cos(trigAngle.toDouble().toRadians()) * radius).toFloat()
+    val iconY = (shapeCenter.y + sin(trigAngle.toDouble().toRadians()) * radius).toFloat()
     val iconOffset = Offset(iconX, iconY)
 
     SleepBedTimeIcon(isStart,
         Modifier
             .offset {
-                IconOffset(iconOffset, reduceOffsetIcon)
+                iconIntOffset(iconOffset, reduceOffsetIcon)
             })
 }
 
-private fun IconOffset(
+/** Offsets the icon by half its size so it is centered on [startIconOffset]. */
+private fun iconIntOffset(
     startIconOffset: Offset,
     reduceOffsetIcon: Float
 ) = IntOffset(
@@ -474,20 +442,18 @@ private fun DrawScope.drawClockNumerals(
     clockRadius: Float
 ) {
     val labels = clockLabels()
+    val paint = normalTextPaint()
+    val boldPaint = boldTextPaint()
 
     labels.forEachIndexed { index, it ->
-        val paint = normalTextPaint()
-
-        val boldPaint = boldTextPaint()
-        //val rect = Rect()
-        //paint.getTextBounds(it, 0, it.length, rect);
+        // 24 labels evenly spaced; -PI/2 puts "12AM" at the top.
         val angle = index * PI * 2 / 24 - (PI / 2)
 
-        val x = (shapeCenter.x + cos(angle) * clockRadius.times(0.75f) - 0f).toFloat()
-        val y =
-            (shapeCenter.y + sin(angle) * clockRadius.times(0.78f) + 0f).toFloat()
-        if (isClockBoldNeeded(it) || it.toInt() % 2 == 0
-        ) {
+        val x = (shapeCenter.x + cos(angle) * clockRadius.times(0.75f)).toFloat()
+        val y = (shapeCenter.y + sin(angle) * clockRadius.times(0.78f)).toFloat()
+        // Draw AM/PM markers plus every even hour. isClockBoldNeeded is checked first so
+        // toInt() is never called on "12AM" etc.
+        if (isClockBoldNeeded(it) || it.toInt() % 2 == 0) {
             drawContext.canvas.drawText(
                 it,
                 x,
@@ -504,7 +470,7 @@ private fun DrawScope.drawClockNumerals(
 
 private fun DrawScope.drawBlackKnobBackground(knobTrackStrokeWidth: Float) {
     drawArc(
-        Color(1, 0, 0), 0f, 360f,
+        knobTrackColor, 0f, 360f,
         useCenter = true, style = Stroke(width = knobTrackStrokeWidth)
     )
 }
@@ -539,7 +505,7 @@ fun VerticalGroupTime(isStart: Boolean, startTime: LocalDateTime, endTime: Local
         }
         Spacer(modifier = Modifier.padding(top = 2.dp))
         Text(
-            text = if (isStart) "${startTime.hour}:${startTime.minute}" else "${endTime.hour}:${endTime.minute}",
+            text = if (isStart) startTime.formatHourMinute() else endTime.formatHourMinute(),
             style = Typography.h5.copy(color = Color.White)
         )
         Spacer(modifier = Modifier.padding(top = 2.dp))
@@ -549,6 +515,9 @@ fun VerticalGroupTime(isStart: Boolean, startTime: LocalDateTime, endTime: Local
         )
     }
 }
+
+private fun LocalDateTime.formatHourMinute(): String =
+    "$hour:${minute.toString().padStart(2, '0')}"
 
 @Composable
 private fun SleepBedTimeIcon(isStart: Boolean, modifier: Modifier = Modifier) {
@@ -565,7 +534,7 @@ private fun painterResource(isStart: Boolean) =
     if (isStart) PainterRes.ic_bed() else PainterRes.ic_alarm()
 
 private fun getAngleAtOffset(currentPosition: Offset, center: Offset): Float {
-    val theta = radians(currentPosition, center)
+    val theta = angleInRadians(currentPosition, center)
     val angle = theta.degreesFromRadian()
     var finalAngle = angle.plus(90).toFloat()
     if (finalAngle < 0) {
@@ -578,21 +547,12 @@ fun Double.degreesFromRadian(): Double {
     return this * 180.div(PI)
 }
 
-private fun radians(
+private fun angleInRadians(
     currentPosition: Offset,
     center: Offset
 ): Double {
     val (dx, dy) = currentPosition - center
     return atan2(dy, dx).toDouble()
-}
-
-
-fun convertHourToAngle(startTime: LocalDateTime, endTime: LocalDateTime): Float {
-    val angle =
-        startTime.hour.times(DEGREE_IN_HOUR) + startTime.minute.times(DEGREE_IN_HOUR / MINUTES_IN_HOUR)
-    val endAngle =
-        endTime.hour.times(DEGREE_IN_HOUR) + endTime.minute.times(DEGREE_IN_HOUR / MINUTES_IN_HOUR)
-    return endAngle.minus(angle)
 }
 
 
@@ -609,7 +569,7 @@ fun convertAngleToLocalDateTime(angle: Float): LocalDateTime {
     if (hours == 24) {
         hours = 0
     }
-    return LocalDateTime(LocalDate(2022, 1, 1), LocalTime(hours, minutes))
+    return LocalDateTime(REFERENCE_DATE, LocalTime(hours, minutes))
 }
 
 

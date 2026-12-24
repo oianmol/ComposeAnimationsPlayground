@@ -33,26 +33,48 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
-val toeColor = Color(230, 149, 53)
-val birdGreen = Color(120, 201, 60)
-val birdLightGreen = Color(152, 216, 71)
-val birdBeak = Color(246, 196, 52)
-val birdBeakBelow = Color(230, 149, 53)
+private val toeColor = Color(230, 149, 53)
+private val birdGreen = Color(120, 201, 60)
+private val birdLightGreen = Color(152, 216, 71)
+private val birdBeak = Color(246, 196, 52)
+private val birdBeakBelow = Color(230, 149, 53)
 
+/** Resting translationY (px) of the bird. */
+private const val BirdRestingTranslationY = 1f
+
+/** translationY (px) the bird springs down to when tapped. */
+private const val BirdTappedTranslationY = 56f
+
+/**
+ * A dancing Duolingo-style owl drawn entirely with Compose [Canvas] paths.
+ *
+ * Every body part (body, face, eyes, beak, wings, feet) is its own [Canvas] composable
+ * whose [Path] was traced from SVG coordinates. A single [rememberInfiniteTransition]
+ * drives several independent `animateFloat` loops (wing flap, beak open/close, eyeball
+ * swing, feet wiggle, body sway and bounce), each with its own duration so the motion
+ * feels organic. The values are applied through `graphicsLayer`/`rotate` modifiers so
+ * only the draw/layer phase is affected.
+ *
+ * Tapping the bird toggles its target translation and an [Animatable] animates to it with
+ * a high-bounce [spring], making the bird drop and wobble.
+ *
+ * Techniques: Canvas + Path (cubicTo), rememberInfiniteTransition, Animatable + spring,
+ * graphicsLayer, a custom `Modifier.mirror()` to reuse one wing path for both sides.
+ */
 @Composable
 fun DuolingoBird(modifier: Modifier = Modifier) {
 
-    var translation by remember {
-        mutableStateOf(1f)
+    var targetTranslationY by remember {
+        mutableStateOf(BirdRestingTranslationY)
     }
 
     val translationAnim = remember {
-        Animatable(translation)
+        Animatable(targetTranslationY)
     }
 
-    val repeteableAnim = rememberInfiniteTransition()
+    val infiniteTransition = rememberInfiniteTransition()
 
-    val rotateLeft by repeteableAnim.animateFloat(
+    val rotateLeft by infiniteTransition.animateFloat(
         initialValue = 8f, targetValue = -4f,
         animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 250, easing = FastOutSlowInEasing),
@@ -60,7 +82,8 @@ fun DuolingoBird(modifier: Modifier = Modifier) {
         )
     )
 
-    val beakSpace by repeteableAnim.animateFloat(
+    // Vertical gap (px) between the upper and lower beak: the beak opens and closes.
+    val beakSpace by infiniteTransition.animateFloat(
         initialValue = 16f, targetValue = 0f,
         animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 400, easing = LinearOutSlowInEasing),
@@ -68,34 +91,35 @@ fun DuolingoBird(modifier: Modifier = Modifier) {
         )
     )
 
-    val eyeBallsMoveLeft by repeteableAnim.animateFloat(
+    // The two pupils swing in opposite directions, giving a cross-eyed "dizzy" look.
+    val eyeBallsMoveLeft by infiniteTransition.animateFloat(
         initialValue = -16f, targetValue = 16f, animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
             repeatMode = Reverse
         )
     )
-    val eyeBallsMoveRight by repeteableAnim.animateFloat(
+    val eyeBallsMoveRight by infiniteTransition.animateFloat(
         initialValue = 16f, targetValue = -16f, animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
             repeatMode = Reverse
         )
     )
 
-    val toeRotateLeft by repeteableAnim.animateFloat(
+    val toeRotateLeft by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 20f, animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
             repeatMode = Reverse
         )
     )
-    val toeRotateRight by repeteableAnim.animateFloat(
+    val toeRotateRight by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 30f, animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
             repeatMode = Reverse
         )
     )
-    val bodyRotateRight by repeteableAnim.animateFloat(
+    val bodyRotateRight by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 40f, animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
@@ -103,7 +127,7 @@ fun DuolingoBird(modifier: Modifier = Modifier) {
         )
     )
 
-    val bodyTranslationY by repeteableAnim.animateFloat(
+    val bodyTranslationY by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = -40f, animationSpec = InfiniteRepeatableSpec(
             animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
@@ -111,9 +135,10 @@ fun DuolingoBird(modifier: Modifier = Modifier) {
         )
     )
 
-    LaunchedEffect(key1 = translation, block = {
+    // Restarts whenever the target changes; animateTo cancels any in-flight spring.
+    LaunchedEffect(key1 = targetTranslationY, block = {
         translationAnim.animateTo(
-            translation,
+            targetTranslationY,
             spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessLow)
         )
     })
@@ -121,19 +146,25 @@ fun DuolingoBird(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clickable {
-                translation = if (translation == 1f) 56f else 1f
+                targetTranslationY = if (targetTranslationY == BirdRestingTranslationY) {
+                    BirdTappedTranslationY
+                } else {
+                    BirdRestingTranslationY
+                }
             }.graphicsLayer(translationY = translationAnim.value)
     ) {
         Box(Modifier.align(Alignment.BottomCenter)) {
             BirdToes(toeRotateLeft, toeRotateRight)
         }
 
+        // Feet stay planted while the whole upper body sways and bounces.
         Box(
             modifier = Modifier.graphicsLayer(
                 rotationZ = bodyRotateRight,
                 translationY = bodyTranslationY
             )
         ) {
+            // Only one wing flaps; the other stays still (rotation 0).
             BirdBody(rotateLeft, 0f, eyeBallsMoveLeft, eyeBallsMoveRight, beakSpace)
         }
 
@@ -158,17 +189,17 @@ private fun BoxScope.BirdBody(
     eyeBallsMoveRight: Float,
     beakSpace: Float
 ) {
-    BirdHands(rotateLeft, rotateRight)
+    BirdBothHands(rotateLeft, rotateRight)
     BirdMainShape(Modifier.offset(y = (-120).dp, x = (-80).dp))
     BirdFaceEyeBG(Modifier.offset(y = -120.dp, x = -80.dp))
     BirdEye(Modifier.offset(y = (-90).dp, x = -50.dp), eyeBallsMoveLeft)
     BirdEye(Modifier.offset(y = (-90).dp, x = -5.dp), eyeBallsMoveRight)
     BirdBeak(beakSpace)
-    BirdCenterPatch()
+    BirdCenterPatches()
 }
 
 @Composable
-private fun BirdCenterPatch() {
+private fun BirdCenterPatches() {
     BirdCenterPatch(Modifier.offset(y = (-115).dp, x = (-70).dp))
     BirdCenterPatch(Modifier.offset(y = (-130).dp, x = (-50).dp))
     BirdCenterPatch(Modifier.offset(y = (-130).dp, x = (-90).dp))
@@ -177,7 +208,7 @@ private fun BirdCenterPatch() {
 @Composable
 private fun BirdBeak(beakSpace: Float) {
     BirdBeakTop(Modifier.offset(y = -120.dp, x = -80.dp))
-    BirdBreakBelow(
+    BirdBeakBottom(
         Modifier
             .offset(y = -118.dp, x = -80.dp)
             .graphicsLayer(translationY = beakSpace)
@@ -185,7 +216,8 @@ private fun BirdBeak(beakSpace: Float) {
 }
 
 @Composable
-private fun BoxScope.BirdHands(rotateLeft: Float, rotateRight: Float) {
+private fun BirdBothHands(rotateLeft: Float, rotateRight: Float) {
+    // The same wing path is reused for both sides; the left one is mirrored horizontally.
     BirdHands(
         Modifier
             .offset(y = (-130).dp, x = (110).dp)
@@ -199,16 +231,22 @@ private fun BoxScope.BirdHands(rotateLeft: Float, rotateRight: Float) {
     )
 }
 
+/*
+ * The shapes below were traced from an SVG. Coordinates are in px and are
+ * written as `value * mul + off` so the whole shape can be scaled/shifted by tweaking
+ * xmul/xoff/ymul/yoff; with the current values (1f, 1f) they are drawn 1:1, shifted by 1px.
+ */
+
 @Composable
-fun BirdBeakTop(modifier: Modifier = Modifier) {
+private fun BirdBeakTop(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier, onDraw = {
         Path().apply {
             val xmul = 1f
             val xoff = 1f
             val ymul = 1f
             val yoff = 1f
-            lineTo(255 * xmul + xoff, 249 * ymul + yoff);
-            lineTo(222 * xmul + xoff, 241 * ymul + yoff);
+            lineTo(255 * xmul + xoff, 249 * ymul + yoff)
+            lineTo(222 * xmul + xoff, 241 * ymul + yoff)
             cubicTo(
                 225 * xmul + xoff, 209 * ymul + yoff, 276 * xmul + xoff, 212 * ymul + yoff,
                 256 * xmul + xoff, 212 * ymul + yoff
@@ -217,7 +255,7 @@ fun BirdBeakTop(modifier: Modifier = Modifier) {
                 285 * xmul + xoff, 216 * ymul + yoff, 293 * xmul + xoff, 241 * ymul + yoff,
                 289 * xmul + xoff, 242 * ymul + yoff
             )
-            lineTo(255 * xmul + xoff, 249 * ymul + yoff);
+            lineTo(255 * xmul + xoff, 249 * ymul + yoff)
 
             drawPath(this, birdBeak)
 
@@ -226,16 +264,16 @@ fun BirdBeakTop(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BirdBreakBelow(modifier: Modifier = Modifier) {
+private fun BirdBeakBottom(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier, onDraw = {
         Path().apply {
             val xmul = 1f
             val xoff = 1f
             val ymul = 1f
             val yoff = 1f
-            lineTo(279 * xmul + xoff, 244 * ymul + yoff);
-            lineTo(255 * xmul + xoff, 248 * ymul + yoff);
-            lineTo(232 * xmul + xoff, 242 * ymul + yoff);
+            lineTo(279 * xmul + xoff, 244 * ymul + yoff)
+            lineTo(255 * xmul + xoff, 248 * ymul + yoff)
+            lineTo(232 * xmul + xoff, 242 * ymul + yoff)
             cubicTo(
                 233 * xmul + xoff, 244 * ymul + yoff,
                 226 * xmul + xoff, 265 * ymul + yoff,
@@ -254,11 +292,11 @@ fun BirdBreakBelow(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BoxScope.BirdEye(
+private fun BoxScope.BirdEye(
     modifier: Modifier = Modifier,
     eyeBallsMove: Float
 ) {
-
+    // White of the eye.
     Canvas(modifier = modifier
         .width(40.dp)
         .height(50.dp)
@@ -266,6 +304,7 @@ fun BoxScope.BirdEye(
         drawOval(Color.White)
     })
 
+    // Pupil: half the size of the white, shifted horizontally by [eyeBallsMove] px.
     Canvas(modifier = modifier
         .align(Alignment.Center)
         .width(40.dp)
@@ -277,14 +316,14 @@ fun BoxScope.BirdEye(
 }
 
 @Composable
-fun BirdFaceEyeBG(modifier: Modifier = Modifier) {
+private fun BirdFaceEyeBG(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier, onDraw = {
         Path().apply {
             val xmul = 1f
             val xoff = 1f
             val ymul = 1f
             val yoff = 1f
-            moveTo(232 * xmul + xoff, 245 * ymul + yoff);
+            moveTo(232 * xmul + xoff, 245 * ymul + yoff)
             cubicTo(
                 175 * xmul + xoff, 328 * ymul + yoff, 109 * xmul + xoff, 257 * ymul + yoff,
                 106 * xmul + xoff, 241 * ymul + yoff
@@ -356,15 +395,15 @@ fun BirdFaceEyeBG(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BirdCenterPatch(modifier: Modifier = Modifier) {
+private fun BirdCenterPatch(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier, onDraw = {
         Path().apply {
             val xmul = 1f
             val xoff = 1f
             val ymul = 1f
             val yoff = 1f
-            lineTo(192 * xmul + xoff, 340 * ymul + yoff);
-            lineTo(245 * xmul + xoff, 340 * ymul + yoff);
+            lineTo(192 * xmul + xoff, 340 * ymul + yoff)
+            lineTo(245 * xmul + xoff, 340 * ymul + yoff)
             cubicTo(
                 250 * xmul + xoff, 340 * ymul + yoff, 238 * xmul + xoff, 362 * ymul + yoff,
                 218 * xmul + xoff, 362 * ymul + yoff
@@ -379,14 +418,14 @@ fun BirdCenterPatch(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BirdMainShape(modifier: Modifier = Modifier) {
+private fun BirdMainShape(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier, onDraw = {
         Path().apply {
             val xmul = 1f
             val xoff = 1f
             val ymul = 1f
             val yoff = 1f
-            lineTo(83 * xmul + xoff, 132 * ymul + yoff);
+            lineTo(83 * xmul + xoff, 132 * ymul + yoff)
             cubicTo(
                 84 * xmul + xoff,
                 121 * ymul + yoff,
@@ -445,7 +484,7 @@ fun BirdMainShape(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BirdHands(modifier: Modifier = Modifier) {
+private fun BirdHands(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier, onDraw = {
         Path().apply {
             val xmul = 1f
@@ -453,7 +492,7 @@ fun BirdHands(modifier: Modifier = Modifier) {
             val ymul = 1f
             val yoff = 1f
 
-            moveTo(426 * xmul + xoff, 247 * ymul + yoff);
+            moveTo(426 * xmul + xoff, 247 * ymul + yoff)
             cubicTo(
                 418 * xmul + xoff, 251 * ymul + yoff, 510 * xmul + xoff, 378 * ymul + yoff,
                 500 * xmul + xoff, 390 * ymul + yoff
@@ -469,7 +508,7 @@ fun BirdHands(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BirdToe(modifier: Modifier = Modifier) {
+private fun BirdToe(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier
         .width(40.dp)
         .height(20.dp), onDraw = {
@@ -488,6 +527,7 @@ fun PreviewDuolingoBird() {
     }
 }
 
+/** Flips the content horizontally (scaleX = -1), e.g. to reuse a path for left and right sides. */
 @Stable
 fun Modifier.mirror(): Modifier {
     return this.scale(scaleX = -1f, scaleY = 1f)

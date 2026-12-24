@@ -5,8 +5,6 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -16,37 +14,49 @@ import dev.baseio.common.LocalWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import dev.baseio.composeplayground.ui.animations.baseColor
 
+/** Width of one brush relative to the "N" box (the strokes use `fillMaxWidth(0.19f)`). */
+private const val BRUSH_WIDTH_FRACTION = 0.19f
 
+/**
+ * One stroke of the Netflix "N", built from [brushFurList]: many thin vertical strips, each
+ * with its own red-to-transparent gradient, so the stroke edge looks like brush bristles.
+ *
+ * [brushMoving] goes from 0 to -100 (percent). It slides the whole brush and, scaled to the
+ * screen height, every strip, which makes the stroke "paint" itself in/out. Values are read
+ * inside `graphicsLayer { }` so the animation only invalidates the layer, not composition.
+ *
+ * @param nWidth width of the whole "N" box; strip offsets are percentages of one brush width.
+ */
 @Composable
 fun EffectBrush(
   brushMoving: Animatable<Float, AnimationVector1D>,
-  modifier: Modifier,
-  nWidth: Dp
+  nWidth: Dp,
+  modifier: Modifier = Modifier,
 ) {
 
-  val brushList by remember {
-    mutableStateOf(brushFurList.reversed())
-  }
+  val brushList = remember { brushFurList.reversed() }
 
-  val height = LocalDensity.current.run { LocalWindow.current.screenHeightDp.toPx() }
+  val density = LocalDensity.current
+  val height = with(density) { LocalWindow.current.screenHeightDp.toPx() }
+  val brushWidthPx = with(density) { nWidth.toPx() * BRUSH_WIDTH_FRACTION }
 
   Box(
     modifier = modifier
-      .graphicsLayer(translationY = brushMoving.value)
+      // Note: the container is translated by the raw value (in px) in addition to each strip
+      // being translated by a screen-height percentage below. Kept as in the original tuning.
+      .graphicsLayer { translationY = brushMoving.value }
   ) {
-    repeat(brushList.size) {
-      val brushFur = brushList[it]
-      val xOffset =
-        (brushFur.left / 100).times(LocalDensity.current.run { nWidth.toPx().times(0.19f) })
+    brushList.forEach { brushFur ->
+      val xOffset = (brushFur.left / 100) * brushWidthPx
       Box(
         modifier = Modifier
-          .width(LocalDensity.current.run { brushFur.width.toDp() })
+          // Fur widths come from CSS percentages but are interpreted as px here.
+          .width(with(density) { brushFur.width.toDp() })
           .offset { IntOffset(xOffset.toInt(), 0) }
           .fillMaxHeight()
-          .graphicsLayer(translationY = brushMoving.value.times(height.div(100)))
+          .graphicsLayer { translationY = brushMoving.value * (height / 100) }
           .background(brushFur.background)
       )
     }
@@ -54,7 +64,10 @@ fun EffectBrush(
   }
 }
 
-
+/**
+ * Bristles of a brush stroke, ported from the CSS original. Each entry's gradient stops are
+ * (fraction, color) pairs going from solid [baseColor] to transparent.
+ */
 val brushFurList: List<BrushFurModel> = mutableListOf<BrushFurModel>().apply {
 
   add(

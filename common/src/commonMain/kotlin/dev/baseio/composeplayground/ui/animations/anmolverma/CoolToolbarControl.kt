@@ -1,6 +1,7 @@
 package dev.baseio.composeplayground.ui.animations.anmolverma
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -11,7 +12,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
-import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -30,41 +30,57 @@ import dev.baseio.composeplayground.ui.animations.anmolverma.googleio2022.colorB
 import dev.baseio.composeplayground.ui.animations.anmolverma.googleio2022.colorGreen
 import dev.baseio.composeplayground.ui.animations.anmolverma.googleio2022.colorOrange
 import dev.baseio.composeplayground.ui.animations.anmolverma.pulltorefresh.yellow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
- * https://twitter.com/jmtrivedi/status/1517561485622321152?s=20&t=cp99MJHWwc4bosgrDCqbWA
+ * A vertical floating toolbar where long-pressing an action and then dragging up/down "scrubs"
+ * through the actions: the active one slides out to the right, expanding to reveal its label,
+ * and the previous one slides back in.
+ *
+ * Techniques:
+ * - [detectDragGesturesAfterLongPress] inside [pointerInput] to start a scrub gesture, while
+ *   temporarily disabling the [LazyColumn]'s own scrolling (`userScrollEnabled`).
+ * - Per-item snapshot state driving [animateFloatAsState] (horizontal slide-out) and
+ *   [AnimatedVisibility] (label reveal with slide + fade).
+ * - An [Animatable] scale-in as each item enters composition.
+ *
+ * Interaction: long-press an icon, then keep dragging vertically to move between actions;
+ * release to collapse.
+ *
+ * Inspired by https://twitter.com/jmtrivedi/status/1517561485622321152?s=20&t=cp99MJHWwc4bosgrDCqbWA
  */
 @Composable
-fun CoolToolbarControl() {
+fun CoolToolbarControl(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp, vertical = 40.dp)
     ) {
         CoolToolBar()
     }
-
 }
 
 @Composable
-fun BoxScope.CoolToolBar() {
+private fun BoxScope.CoolToolBar() {
+    // Created per composition of the screen so selection state does not leak between visits.
+    val toolbarItems = remember { createToolbarItems() }
+
     var canAcceptTouchScroll by remember {
         mutableStateOf(true)
     }
 
     val listState = rememberLazyListState()
 
+    // Toolbar card drawn behind the list.
     Box(
         Modifier
             .align(Alignment.TopStart)
             .width(CoolToolbarControlSpec.toolbarWidth.dp)
             .height(CoolToolbarControlSpec.toolbarHeight.dp)
-            .shadow(12.dp)
+            .shadow(12.dp, shape = RoundedCornerShape(15))
             .background(Color.White, shape = RoundedCornerShape(15))
     )
 
+    // Accumulated vertical drag (px) since the last selection change.
     var swipeOffset by remember {
         mutableStateOf(0f)
     }
@@ -72,128 +88,81 @@ fun BoxScope.CoolToolBar() {
         mutableStateOf(0)
     }
 
-    var gestureConsumed by remember {
-        mutableStateOf(false)
+    fun select(newIndex: Int) {
+        toolbarItems[indexSelected].shouldAnimate = false
+        toolbarItems[newIndex].shouldAnimate = true
+        indexSelected = newIndex
+        swipeOffset = 0f
+    }
+
+    fun endScrub() {
+        canAcceptTouchScroll = true
+        toolbarItems[indexSelected].shouldAnimate = false
+        swipeOffset = 0f
+        indexSelected = 0
     }
 
     LazyColumn(
         state = listState,
         modifier = Modifier
             .height(CoolToolbarControlSpec.toolbarHeight.dp)
-            .padding(start = 8.dp), userScrollEnabled = canAcceptTouchScroll
+            .padding(start = 8.dp),
+        userScrollEnabled = canAcceptTouchScroll
     ) {
-
-
         itemsIndexed(toolbarItems) { index, item ->
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
+                    .pointerInput(index) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 indexSelected = index
                                 canAcceptTouchScroll = false
                                 item.shouldAnimate = true
-                                item.onAnimateRequested()
                                 swipeOffset = it.y
                             },
-                            onDragEnd = {
-                                canAcceptTouchScroll = true
-
-                                toolbarItems[indexSelected].shouldAnimate = false
-                                toolbarItems[indexSelected].onAnimateRequested()
-
-                                swipeOffset = 0f
-
-                                gestureConsumed = false
-                                indexSelected = 0
-                            },
-                            onDrag = { change, dragAmount ->
-                                var isMovingUp = false
-                                var isMovingDown = false
-
-                                val sensitivity = 150
-                                //dragAmount: positive when scrolling down; negative when scrolling up
+                            onDragEnd = { endScrub() },
+                            onDragCancel = { endScrub() },
+                            onDrag = { _, dragAmount ->
+                                // dragAmount.y is positive when dragging down, negative when dragging up.
                                 swipeOffset += dragAmount.y
                                 when {
-                                    swipeOffset > sensitivity -> {
-                                        //offset > 0 when swipe down
-                                        if (!gestureConsumed) {
-                                            isMovingDown = true
-                                            gestureConsumed = true
-                                        }
-                                    }
+                                    swipeOffset > CoolToolbarControlSpec.dragStepThresholdPx &&
+                                        indexSelected < toolbarItems.lastIndex -> select(indexSelected + 1)
 
-                                    swipeOffset < -sensitivity -> {
-                                        //offset < 0 when swipe up
-                                        if (!gestureConsumed) {
-                                            isMovingUp = true
-                                            gestureConsumed = true
-                                        }
-                                    }
+                                    swipeOffset < -CoolToolbarControlSpec.dragStepThresholdPx &&
+                                        indexSelected > 0 -> select(indexSelected - 1)
                                 }
-
-
-                                when {
-                                    isMovingUp -> {
-                                        toolbarItems[indexSelected - 1].shouldAnimate = true
-                                        toolbarItems[indexSelected - 1].onAnimateRequested()
-
-                                        toolbarItems[indexSelected].shouldAnimate = false
-                                        toolbarItems[indexSelected].onAnimateRequested()
-                                        gestureConsumed = false
-                                        indexSelected -= 1
-                                        swipeOffset = 0f
-                                    }
-                                    isMovingDown -> {
-                                        toolbarItems[indexSelected + 1].shouldAnimate = true
-                                        toolbarItems[indexSelected + 1].onAnimateRequested()
-
-                                        toolbarItems[indexSelected].shouldAnimate = false
-                                        toolbarItems[indexSelected].onAnimateRequested()
-
-                                        gestureConsumed = false
-                                        indexSelected += 1
-                                        swipeOffset = 0f
-                                    }
-                                }
-
-                            })
-                    }) {
+                            }
+                        )
+                    }
+            ) {
                 Spacer(modifier = Modifier.height(4.dp))
                 ToolBarItemView(toolbarItemData = item)
                 Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }
-
-
 }
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
-fun ToolBarItemView(toolbarItemData: ToolbarItemData) {
-    var shouldAnimate by remember {
-        mutableStateOf(toolbarItemData.shouldAnimate)
-    }
+private fun ToolBarItemView(toolbarItemData: ToolbarItemData) {
+    val shouldAnimate = toolbarItemData.shouldAnimate
     val scale = remember {
-        androidx.compose.animation.core.Animatable(0.6f)
+        Animatable(0.6f)
     }
+    // Slide the selected item out just past the right edge of the toolbar.
     val offset by animateFloatAsState(
         targetValue = if (shouldAnimate) CoolToolbarControlSpec.toolbarWidth.toFloat()
             .times(1.1f) else 0f,
         tween(700)
     )
 
-    LaunchedEffect(key1 = Unit, block = {
+    // Pop each item in as it enters composition (also when scrolled into view).
+    LaunchedEffect(Unit) {
         scale.animateTo(1f, tween(400))
-    })
-
-    LaunchedEffect(key1 = Unit, block = {
-        toolbarItemData.changeObserver.receiveAsFlow().collect {
-            shouldAnimate = toolbarItemData.shouldAnimate
-        }
-    })
+    }
 
     Row(
         Modifier
@@ -205,7 +174,7 @@ fun ToolBarItemView(toolbarItemData: ToolbarItemData) {
     ) {
         Icon(
             imageVector = toolbarItemData.icon,
-            contentDescription = null,
+            contentDescription = toolbarItemData.title,
             tint = Color.White,
             modifier = Modifier.padding(
                 start = 16.dp,
@@ -227,21 +196,17 @@ fun ToolBarItemView(toolbarItemData: ToolbarItemData) {
     }
 }
 
-data class ToolbarItemData(
+private class ToolbarItemData(
     val title: String,
     val color: Color,
     val icon: ImageVector
 ) {
-    var shouldAnimate: Boolean = false
-    val changeObserver = Channel<Unit>()
-
-    fun onAnimateRequested() {
-        changeObserver.trySend(Unit)
-    }
-
+    /** Whether this item is currently expanded (slid out with its label visible). */
+    var shouldAnimate by mutableStateOf(false)
 }
 
-val toolbarItems = listOf(
+/** The demo actions, listed twice so the toolbar has enough items to scroll. */
+private fun createToolbarItems() = listOf(
     ToolbarItemData(
         title = "Edit",
         color = Color.Green,
@@ -302,17 +267,12 @@ val toolbarItems = listOf(
         color = Color.Magenta,
         icon = Icons.Default.ShoppingCart,
     ),
+)
 
-    )
-
-object CoolToolbarControlSpec {
+private object CoolToolbarControlSpec {
     const val toolbarHeight = 420
     const val toolbarWidth = 70
-}
 
-@Composable
-fun PrevCoolControl() {
-    MaterialTheme {
-        CoolToolbarControl()
-    }
+    /** Vertical drag distance (px) needed to move the selection by one item. */
+    const val dragStepThresholdPx = 150
 }

@@ -59,15 +59,15 @@ compose.experimental {
         projectName = "ComposeAnimationsPlayground"
         deployConfigurations {
             simulator("IPhone13Pro") {
-                // Usage: ./gradlew iosDeployIPhone8Debug
+                // Usage: ./gradlew :iOSApp:iosDeployIPhone13ProDebug
                 device = IOSDevices.IPHONE_13_PRO
             }
             simulator("IPad") {
-                // Usage: ./gradlew iosDeployIPadDebug
+                // Usage: ./gradlew :iOSApp:iosDeployIPadDebug
                 device = IOSDevices.IPAD_MINI_6th_Gen
             }
             connectedDevice("Device") {
-                // Usage: ./gradlew iosDeployDeviceRelease
+                // Usage: ./gradlew :iOSApp:iosDeployDeviceRelease
                 this.teamId = "***"
             }
         }

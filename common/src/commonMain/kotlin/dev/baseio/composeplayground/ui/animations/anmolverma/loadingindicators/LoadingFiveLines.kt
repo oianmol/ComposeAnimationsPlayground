@@ -12,8 +12,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
+/**
+ * Five vertical bars where a single "active" bar shrinks to a third of its height and the
+ * active index steps left to right, producing a travelling dip.
+ *
+ * Techniques: a [LaunchedEffect] ticker loop drives an integer state, and each bar reacts to it
+ * with [animateFloatAsState], so the sequencing lives in one place and the per-bar animation is
+ * purely declarative.
+ *
+ * @param size bar height in dp.
+ * @param speed seconds per full step cycle; the active bar advances every `speed / 2` seconds.
+ */
 @Composable
 fun LoadingFiveLines(color: Color = Color.Black, size: Int = 50, speed: Double = 0.5) {
     val maxCounter = 5
@@ -23,16 +33,14 @@ fun LoadingFiveLines(color: Color = Color.Black, size: Int = 50, speed: Double =
         mutableStateOf(0)
     }
 
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(key1 = speed, block = {
-        scope.launch {
-            while (true) {
-                delay(timing.times(1000).toLong())
-                counter = if (counter == maxCounter - 1) 0 else counter + 1.also { counter = it }
-            }
+    // The loop runs inside the effect's own scope, so it is cancelled and restarted when
+    // `speed` changes instead of piling up extra tickers.
+    LaunchedEffect(key1 = speed) {
+        while (true) {
+            delay(timing.times(1000).toLong())
+            counter = (counter + 1) % maxCounter
         }
-    })
+    }
 
     Row(Modifier, verticalAlignment = Alignment.CenterVertically) {
         repeat(maxCounter) { index ->
@@ -40,7 +48,6 @@ fun LoadingFiveLines(color: Color = Color.Black, size: Int = 50, speed: Double =
             Spacer(modifier = Modifier.width(size.div(10).dp))
         }
     }
-
 }
 
 @Composable

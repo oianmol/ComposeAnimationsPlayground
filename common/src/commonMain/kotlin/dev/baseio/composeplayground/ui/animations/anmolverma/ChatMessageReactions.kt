@@ -1,5 +1,6 @@
 package dev.baseio.composeplayground.ui.animations
 
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -22,11 +23,23 @@ import dev.baseio.composeplayground.contributors.AnmolVerma
 import dev.baseio.composeplayground.ui.theme.Typography
 
 /**
+ * A chat-message reaction picker that springs open: the pill scales out from its top-trailing
+ * corner while each emoji pops, rotates and slides into place with a bouncy overshoot.
+ *
+ * Techniques:
+ * - [animateFloatAsState] / [animateDpAsState] with an underdamped [spring] (a port of SwiftUI's
+ *   interpolating spring) so all properties share the same bouncy feel.
+ * - [graphicsLayer] scale with per-emoji [TransformOrigin]s so each item grows from a different
+ *   anchor, combined with rotation and offset.
+ *
+ * Opens on first composition; tap "Repeat Animation!" to toggle it closed/open.
+ *
+ * Port of GetStream's SwiftUI spring animations:
  * https://github.com/GetStream/swiftui-spring-animations
  * https://github.com/GetStream/swiftui-spring-animations/blob/main/SwiftUISpringAnimations/ReactionsViewInterpolatingSpringSD.swift
  */
 @Composable
-fun ChatMessageReactions(modifier: Modifier) {
+fun ChatMessageReactions(modifier: Modifier = Modifier) {
   var isShowReaction by remember {
     mutableStateOf(false)
   }
@@ -37,27 +50,27 @@ fun ChatMessageReactions(modifier: Modifier) {
 
     val scaleEffect by animateFloatAsState(
       targetValue = if (isShowReaction) 1f else 0f,
-      animationSpec = spring(0.35f, stiffness = 270f),
+      animationSpec = reactionSpring(),
     )
 
     val rotationEffect by animateFloatAsState(
       targetValue = if (isShowReaction) 0f else -45f,
-      animationSpec = spring(0.35f, stiffness = 270f)
+      animationSpec = reactionSpring()
     )
 
-    val textOffset by animateDpAsState(
+    val leadingTextOffset by animateDpAsState(
       targetValue = if (isShowReaction) 0.dp else (-15).dp,
-      animationSpec = spring(0.35f, stiffness = 270f),
+      animationSpec = reactionSpring(),
     )
 
-    val textOffset2 by animateDpAsState(
+    val trailingTextOffset by animateDpAsState(
       targetValue = if (isShowReaction) 0.dp else (15).dp,
-      animationSpec = spring(0.35f, stiffness = 270f),
+      animationSpec = reactionSpring(),
     )
 
-    LaunchedEffect(true) {
+    // Open the picker once when the screen first appears.
+    LaunchedEffect(Unit) {
       isShowReaction = !isShowReaction
-
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -73,7 +86,7 @@ fun ChatMessageReactions(modifier: Modifier) {
           .graphicsLayer(
             scaleX = scaleEffect,
             scaleY = scaleEffect,
-            transformOrigin = topTrailing()
+            transformOrigin = TopTrailing
           )
           .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(28.dp))
       ) {
@@ -85,9 +98,9 @@ fun ChatMessageReactions(modifier: Modifier) {
             Modifier
               .graphicsLayer(
                 scaleX = scaleEffect, scaleY = scaleEffect,
-                transformOrigin = bottomLeading(), rotationZ = rotationEffect
+                transformOrigin = BottomCenter, rotationZ = rotationEffect
               )
-              .offset(x = textOffset),
+              .offset(x = leadingTextOffset),
             style = Typography.h4
           )
           Text(
@@ -96,9 +109,9 @@ fun ChatMessageReactions(modifier: Modifier) {
               .graphicsLayer(
                 scaleX = scaleEffect,
                 scaleY = scaleEffect,
-                transformOrigin = bottom()
+                transformOrigin = BottomCenter
               )
-              .offset(x = textOffset),
+              .offset(x = leadingTextOffset),
             style = Typography.h4
           )
           Text(
@@ -107,10 +120,10 @@ fun ChatMessageReactions(modifier: Modifier) {
               .graphicsLayer(
                 scaleX = scaleEffect,
                 scaleY = scaleEffect,
-                transformOrigin = topTrailing()
+                transformOrigin = TopTrailing
               )
               .rotate(rotationEffect)
-              .offset(x = textOffset),
+              .offset(x = leadingTextOffset),
             style = Typography.h4
           )
           Text(
@@ -119,7 +132,7 @@ fun ChatMessageReactions(modifier: Modifier) {
               .graphicsLayer(
                 scaleX = scaleEffect,
                 scaleY = scaleEffect,
-                transformOrigin = bottom()
+                transformOrigin = BottomCenter
               )
               .rotate(rotationEffect),
             style = Typography.h4
@@ -130,9 +143,9 @@ fun ChatMessageReactions(modifier: Modifier) {
               .graphicsLayer(
                 scaleX = scaleEffect,
                 scaleY = scaleEffect,
-                transformOrigin = bottomTrailing()
+                transformOrigin = BottomTrailing
               )
-              .offset(x = textOffset2),
+              .offset(x = trailingTextOffset),
             style = Typography.h4
           )
         }
@@ -150,14 +163,11 @@ fun ChatMessageReactions(modifier: Modifier) {
   }
 }
 
-@Composable
-fun bottom() = TransformOrigin(0.5f, 1f)
+/** Underdamped spring (damping ratio 0.35) shared by every property so they bounce in sync. */
+private fun <T> reactionSpring(): SpringSpec<T> = spring(dampingRatio = 0.35f, stiffness = 270f)
 
-@Composable
-fun bottomTrailing() = TransformOrigin(1f, 1f)
-
-@Composable
-fun bottomLeading() = TransformOrigin(0.5f, 1f)
-
-@Composable
-fun topTrailing() = TransformOrigin(1f, 0f)
+// Note: the heart originally used a "bottomLeading" origin that was in fact bottom-center;
+// the value is kept as-is to preserve the look.
+private val BottomCenter = TransformOrigin(0.5f, 1f)
+private val BottomTrailing = TransformOrigin(1f, 1f)
+private val TopTrailing = TransformOrigin(1f, 0f)

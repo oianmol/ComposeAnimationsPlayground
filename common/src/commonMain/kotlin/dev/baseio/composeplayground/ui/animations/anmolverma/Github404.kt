@@ -8,22 +8,40 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import dev.baseio.common.LocalWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import dev.baseio.common.PainterRes
 import dev.baseio.composeplayground.contributors.AnmolVerma
 
+/** Max vertical float distance (px) of the avatar and spaceship. */
+private const val FloatDistancePx = 30f
+
+/** Base scale applied to the scene's foreground images. */
+private const val SpriteScale = 1.8f
+
+/** How much the shadows grow per px of float, so they react as the objects bob. */
+private const val ShadowScalePerPx = 0.02f
+
+/**
+ * A recreation of GitHub's animated "404 – This is not the web page you are looking for"
+ * page: the Octocat avatar and its spaceship float up and down over a desert scene while
+ * their shadows grow and shrink, and the background slowly "breathes" (zooms in and out).
+ *
+ * Techniques: a single [rememberInfiniteTransition] with two `animateFloat` loops
+ * (float offset and background scale, deliberately out of phase via `delayMillis`),
+ * layered [Image]s positioned with the lambda form of `Modifier.offset` (layout-phase only,
+ * no recomposition of the image itself) and `Modifier.scale` for parallax-like depth.
+ */
 @Composable
 fun Github404() {
     val infiniteTransition = rememberInfiniteTransition()
     val yFactor by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 30f,
+        targetValue = FloatDistancePx,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2000, delayMillis = 0, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -39,7 +57,6 @@ fun Github404() {
         )
     )
 
-
     val width = with(LocalDensity.current) {
         LocalWindow.current.screenWidthDp.toPx()
     }
@@ -47,13 +64,10 @@ fun Github404() {
         LocalWindow.current.screenHeightDp.toPx()
     }
 
-    val githubAvatarX = remember {
-        Animatable(width.div(2))
-    }
-
-    val githubAvatarY = remember {
-        Animatable(height.div(2))
-    }
+    // Anchor point (screen centre, px) that every sprite is positioned relative to.
+    // Recomputed from the window size so the scene follows window resizes/rotation.
+    val anchorX = width / 2
+    val anchorY = height / 2
 
     Box(
         Modifier.fillMaxSize()
@@ -62,17 +76,25 @@ fun Github404() {
 
         Box(Modifier.fillMaxSize()) {
             BackgroundImageGithub(bgImageScaleFactor)
-            Looking404(githubAvatarX.value, githubAvatarY.value.plus(yFactor))
-            HomeTwo(githubAvatarX.value.plus(680), githubAvatarY.value.minus(220))
-            HomeOne(githubAvatarX.value.plus(190), githubAvatarY.value.minus(180))
-            SpaceShipShadow(
-                githubAvatarX.value.plus(80),
-                githubAvatarY.value.plus(180).minus(yFactor),
-                yFactor
+            // The "404" text bobs opposite to the avatar/spaceship (+yFactor vs -yFactor).
+            PositionedImage(PainterRes.notfound(), anchorX - 480, anchorY + yFactor - 130, SpriteScale)
+            PositionedImage(PainterRes.deserthome1(), anchorX + 680, anchorY - 220, 1.5f)
+            PositionedImage(PainterRes.deserthome1(), anchorX + 190, anchorY - 180, 2.8f)
+            // Shadows scale up as their object rises, faking depth.
+            PositionedImage(
+                PainterRes.spshipshadow(),
+                anchorX + 80,
+                anchorY + 180 - yFactor,
+                SpriteScale + yFactor * ShadowScalePerPx
             )
-            SpaceShip(githubAvatarX.value.plus(80), githubAvatarY.value.plus(30).minus(yFactor))
-            AvatarShadow(githubAvatarX.value.minus(180), githubAvatarY.value.plus(210), yFactor)
-            GithubAvatar(githubAvatarX.value.minus(180), githubAvatarY.value.minus(yFactor))
+            PositionedImage(PainterRes.spaceship(), anchorX + 80, anchorY + 30 - yFactor, SpriteScale)
+            PositionedImage(
+                PainterRes.avatarshadow(),
+                anchorX - 180,
+                anchorY + 210,
+                SpriteScale + yFactor * ShadowScalePerPx
+            )
+            GithubAvatar(anchorX - 180, anchorY - yFactor)
         }
 
         Box(
@@ -86,148 +108,33 @@ fun Github404() {
     }
 }
 
+/** Draws [painter] with its top-left at ([x], [y]) px, scaled by [scale] around its centre. */
 @Composable
-private fun HomeTwo(
-    githubAvatarX: Float,
-    githubAvatarY: Float
+private fun PositionedImage(
+    painter: Painter,
+    x: Float,
+    y: Float,
+    scale: Float
 ) {
     Image(
-        painter = PainterRes.deserthome1(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .toInt(),
-                    githubAvatarY
-                        .toInt()
-                )
-            }
-            .scale(1.5f)
+        painter = painter,
+        contentDescription = null,
+        modifier = Modifier
+            .offset { IntOffset(x.toInt(), y.toInt()) }
+            .scale(scale)
     )
 }
 
-@Composable
-private fun HomeOne(
-    githubAvatarX: Float,
-    githubAvatarY: Float
-) {
-    Image(
-        painter = PainterRes.deserthome1(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .toInt(),
-                    githubAvatarY
-                        .toInt()
-                )
-            }
-            .scale(2.8f)
-    )
-}
-
-@Composable
-private fun SpaceShip(
-    githubAvatarX: Float,
-    githubAvatarY: Float
-) {
-    Image(
-        painter = PainterRes.spaceship(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .toInt(),
-                    githubAvatarY
-                        .toInt()
-                )
-            }
-            .scale(1.8f)
-    )
-}
-
-@Composable
-private fun SpaceShipShadow(
-    githubAvatarX: Float,
-    githubAvatarY: Float,
-    yFactor: Float
-) {
-    Image(
-        painter = PainterRes.spshipshadow(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .toInt(),
-                    githubAvatarY
-                        .toInt()
-                )
-            }
-            .scale(1.8f + yFactor.times(0.02f))
-    )
-}
-
-@Composable
-private fun Looking404(
-    githubAvatarX: Float,
-    githubAvatarY: Float
-) {
-    Image(
-        painter = PainterRes.notfound(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .minus(480)
-                        .toInt(),
-                    githubAvatarY
-                        .toInt()
-                        .minus(130)
-                )
-            }
-            .scale(1.8f)
-    )
-}
-
+/** The GitHub Octocat avatar, placed at ([githubAvatarX], [githubAvatarY]) px. Also reused by `RandomFlutterCopy`. */
 @Composable
 fun GithubAvatar(
     githubAvatarX: Float,
     githubAvatarY: Float
 ) {
-    Image(
-        painter = PainterRes.githubavatar(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .toInt(),
-                    githubAvatarY.toInt()
-                )
-            }
-            .scale(1.8f)
-    )
+    PositionedImage(PainterRes.githubavatar(), githubAvatarX, githubAvatarY, SpriteScale)
 }
 
-@Composable
-private fun AvatarShadow(
-    githubAvatarX: Float,
-    githubAvatarY: Float,
-    yFactor: Float
-) {
-    Image(
-        painter = PainterRes.avatarshadow(),
-        contentDescription = null, modifier = Modifier
-            .offset {
-                IntOffset(
-                    githubAvatarX
-                        .toInt(),
-                    githubAvatarY.toInt()
-                )
-            }
-            .scale(1.8f + yFactor.times(0.02f))
-    )
-}
-
+/** Full-screen cropped desert background, scaled by [bgImageScaleFactor]. */
 @Composable
 fun BackgroundImageGithub(bgImageScaleFactor: Float) {
     Image(

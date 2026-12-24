@@ -17,16 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.consumePositionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.baseio.common.LocalWindow
 import dev.baseio.common.PainterRes
-import dev.baseio.composeplayground.contributors.AnmolVerma
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -34,9 +31,21 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-
 /**
- * https://dribbble.com/shots/1623131-Pull-to-Refresh
+ * Pull-to-refresh with a sky header: drag the list down to reveal clouds that grow and a paper
+ * plane that glides into place. Release past the threshold and the plane bobs up and down a few
+ * times, then flies off the top-right corner and the header slides away again.
+ *
+ * Techniques:
+ * - [pointerInput] + [detectVerticalDragGestures] with a resistance factor for the drag.
+ * - Several [Animatable]s driven from the drag offset (cloud scale, plane position, line length)
+ *   in parallel coroutines, and a sequenced "refresh" choreography that uses `animateTo` in a
+ *   loop followed by two joined parallel jobs.
+ * - The lambda form of [Modifier.offset], so the header offset is read in the layout phase.
+ *
+ * Interaction: drag down on the list and release.
+ *
+ * Inspired by https://dribbble.com/shots/1623131-Pull-to-Refresh
  */
 @Composable
 fun PullToRefreshOne() {
@@ -75,8 +84,9 @@ fun PullToRefreshOne() {
     Animatable(airplaneYPixels)
   }
 
+  // Starts at 0: the header is hidden, and the lines grow as it is pulled down.
   val dividerHeight = remember {
-    Animatable(heightOfRefreshView * 0.8f)
+    Animatable(0f)
   }
   val airplaneVerticalOffset = with(LocalDensity.current) {
     4.dp.toPx()
@@ -95,11 +105,11 @@ fun PullToRefreshOne() {
       dividerHeight,
       heightOfRefreshView,
       coroutineScope,
-      { refreshViewCurrentHeight ->
+      { refreshViewOffset ->
         onRefreshViewTranslated(
           coroutineScope,
           heightOfRefreshView,
-          refreshViewCurrentHeight,
+          refreshViewOffset,
           sideCloudScale,
           centerCloudScale,
           airplaneXPixels,
@@ -121,16 +131,22 @@ fun PullToRefreshOne() {
         )
 
         canAcceptTouch.value = true
-
       }, canAcceptTouch.value
     )
   }
 }
 
+/**
+ * Maps the header's current offset onto the decorative animations while dragging.
+ *
+ * [refreshViewOffset] goes from `-heightOfRefreshView` (hidden) to `0` (fully pulled), so
+ * `abs(heightOfRefreshView / refreshViewOffset)` grows from 1 towards infinity as the user pulls;
+ * every value is clamped so the clouds and the plane stop at sensible limits.
+ */
 private fun onRefreshViewTranslated(
   coroutineScope: CoroutineScope,
   heightOfRefreshView: Float,
-  refreshViewCurrentHeight: Float,
+  refreshViewOffset: Float,
   sideCloudScale: Animatable<Float, AnimationVector1D>,
   centerCloudScale: Animatable<Float, AnimationVector1D>,
   airplaneXPixels: Float,
@@ -141,26 +157,33 @@ private fun onRefreshViewTranslated(
   dividerHeight: Animatable<Float, AnimationVector1D>
 ) {
   coroutineScope.launch {
-    val newScale = abs(heightOfRefreshView / refreshViewCurrentHeight)
+    val newScale = abs(heightOfRefreshView / refreshViewOffset)
     sideCloudScale.animateTo(max(1f, min(1.55f, newScale)))
   }
   coroutineScope.launch {
-    val newScale = abs(heightOfRefreshView / refreshViewCurrentHeight)
+    val newScale = abs(heightOfRefreshView / refreshViewOffset)
     centerCloudScale.animateTo(max(1f, min(1.30f, newScale)))
   }
   coroutineScope.launch {
-    val newAirplaneX = airplaneXPixels.times(abs(heightOfRefreshView / refreshViewCurrentHeight))
+    val newAirplaneX = airplaneXPixels.times(abs(heightOfRefreshView / refreshViewOffset))
     airplaneOffsetX.animateTo(min(newAirplaneX, widthScreen / 2.5f))
   }
   coroutineScope.launch {
-    val newAirplaneY = airplaneYPixels.times(abs(refreshViewCurrentHeight / heightOfRefreshView))
+    val newAirplaneY = airplaneYPixels.times(abs(refreshViewOffset / heightOfRefreshView))
     airplaneOffsetY.animateTo(max(newAirplaneY, heightOfRefreshView / 2))
   }
   coroutineScope.launch {
-    dividerHeight.animateTo(refreshViewCurrentHeight * 0.8f)
+    // refreshViewOffset runs from -heightOfRefreshView (hidden) to 0 (fully pulled), so
+    // `heightOfRefreshView + refreshViewOffset` is how far the header has been pulled. The yellow
+    // lines grow with the pull, up to 80% of the header's height.
+    dividerHeight.animateTo((heightOfRefreshView + refreshViewOffset) * DIVIDER_HEIGHT_FRACTION)
   }
 }
 
+/**
+ * The "refreshing" sequence: bob the plane up and down ten times around its current position,
+ * then fly it to the top-right (x and y in parallel) and finally hide the header.
+ */
 private suspend fun upDownAirplaneMove(
   airplaneOffsetY: Animatable<Float, AnimationVector1D>,
   airplaneVerticalOffset: Float,
@@ -218,10 +241,9 @@ private fun CloudList(
         if (!canAcceptTouch) return@pointerInput
 
         detectVerticalDragGestures(
-          onDragStart = {},
-          onDragCancel = {},
           onDragEnd = {
-            if (animateOffset.value >= (-heightOfRefreshView / 1.6)) {
+            // Refresh once the header has been pulled more than ~37% of the way down.
+            if (animateOffset.value >= (-heightOfRefreshView / REFRESH_THRESHOLD_DIVISOR)) {
               coroutineScope.launch {
                 loadData()
               }
@@ -232,17 +254,15 @@ private fun CloudList(
             }
           },
           onVerticalDrag = { change, dragAmount ->
-            val summedMain =
-              Offset(x = 0f, y = animateOffset.targetValue + dragAmount.times(RESISTANCE_SCROLL))
-            val newDragValueMain =
-              Offset(x = 0f, y = min(0f, max(-heightOfRefreshView, summedMain.y)))
-            change.consumePositionChange()
-            onUpdate(newDragValueMain.y)
+            // Damp the finger movement and clamp the header between hidden and fully shown.
+            val summed = animateOffset.targetValue + dragAmount.times(RESISTANCE_SCROLL)
+            val newOffset = min(0f, max(-heightOfRefreshView, summed))
+            change.consume()
+            onUpdate(newOffset)
 
             coroutineScope.launch {
-              animateOffset.animateTo(newDragValueMain.y, animationSpec = tween(50))
+              animateOffset.animateTo(newOffset, animationSpec = tween(50))
             }
-
           })
       }) {
 
@@ -259,10 +279,10 @@ private fun CloudList(
     RandomCard(green)
 
     RandomCard(red)
-
   }
 }
 
+/** Placeholder list item: a coloured block with a cart icon and a hint. */
 @Composable
 fun RandomCard(color: Color) {
   Box(
@@ -287,8 +307,15 @@ fun RandomCard(color: Color) {
   }
 }
 
-
+/** Fraction of the finger's drag distance applied to the header. */
 const val RESISTANCE_SCROLL = 0.3f
+
+/** Release threshold: refresh if the header offset is past `-height / REFRESH_THRESHOLD_DIVISOR`. */
+private const val REFRESH_THRESHOLD_DIVISOR = 1.6f
+
+/** Fully pulled, the yellow divider lines reach this fraction of the header height. */
+private const val DIVIDER_HEIGHT_FRACTION = 0.8f
+
 val yellow = Color(0xffefa92f)
 val green = Color(0xff079c6d)
 val red = Color(0xffe35050)
@@ -318,7 +345,6 @@ private fun CloudPlaneComposable(
 
     it.ArrowsExpanding(dividerHeight)
   }
-
 }
 
 @Composable
@@ -327,7 +353,7 @@ private fun BoxScope.ArrowsExpanding(dividerHeight: Float) {
     dividerHeight.toDp()
   }
   Box(
-    Modifier.Companion
+    Modifier
       .align(Alignment.Center)
       .fillMaxWidth()
   ) {
@@ -337,24 +363,22 @@ private fun BoxScope.ArrowsExpanding(dividerHeight: Float) {
         .fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceAround
     ) {
-      Spacer(Modifier.padding())
+      Spacer(Modifier)
       Divider(
         color = yellow,
         modifier = Modifier
           .height(dividerHeightDp)
           .width(4.dp)
       )
-      Spacer(Modifier.padding())
+      Spacer(Modifier)
       Divider(
         color = yellow,
         modifier = Modifier
           .height(dividerHeightDp)
           .width(4.dp)
       )
-      Spacer(Modifier.padding())
+      Spacer(Modifier)
     }
-
-
   }
 }
 
@@ -363,8 +387,10 @@ private fun BoxScope.CloudsBottom(
   cloudsZoom: Float,
   centerCloud: Float,
 ) {
+  // NOTE: the left and centre images use `cloudsZoom` while the right image uses `centerCloud`,
+  // so the parameter names do not match the images they scale.
   Box(
-    Modifier.Companion
+    Modifier
       .align(Alignment.BottomCenter)
       .fillMaxWidth()
   ) {
@@ -376,14 +402,14 @@ private fun BoxScope.CloudsBottom(
         .align(Alignment.BottomStart)
     )
     Image(
-      painter =  PainterRes.clouds_right(),
+      painter = PainterRes.clouds_right(),
       contentDescription = null,
       Modifier
         .scale(centerCloud)
         .align(Alignment.BottomEnd)
     )
     Image(
-      painter =  PainterRes.clouds_center(),
+      painter = PainterRes.clouds_center(),
       contentDescription = null,
       Modifier
         .scale(cloudsZoom)

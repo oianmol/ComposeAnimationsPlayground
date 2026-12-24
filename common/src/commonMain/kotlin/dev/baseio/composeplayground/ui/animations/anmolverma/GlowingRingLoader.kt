@@ -17,8 +17,21 @@ import androidx.compose.ui.unit.dp
 import dev.baseio.composeplayground.contributors.AnmolVerma
 import dev.baseio.composeplayground.ui.theme.Typography
 
+private val GlowYellow = Color(0xfff9d71c)
+
+/** Ring stroke width, in px. */
+private const val RING_STROKE_WIDTH = 5f
+
+/**
+ * A "Loading..." label with a soft text-shadow glow, surrounded by a grey track ring and a
+ * quarter-circle yellow arc that spins around it.
+ *
+ * Techniques: [rememberInfiniteTransition] drives a linear 0..360 degree angle that is fed to
+ * [drawArc]'s `startAngle` inside a [Canvas]. The angle is read only inside the draw lambda, so
+ * each frame just redraws and never recomposes. The glow is a [Shadow] on the text style.
+ */
 @Composable
-fun GlowingRingLoader(modifier: Modifier) {
+fun GlowingRingLoader(modifier: Modifier = Modifier) {
   Surface(
     modifier
       .background(MaterialTheme.colors.background)
@@ -46,8 +59,8 @@ fun GlowingRingLoader(modifier: Modifier) {
         Text(
           text = "Loading...",
           style = Typography.h6.copy(
-            Color(0xfff9d71c), shadow = Shadow(
-              color = Color(0xfff9d71c),
+            GlowYellow, shadow = Shadow(
+              color = GlowYellow,
               offset = Offset(1f, 1f),
               blurRadius = 5f
             )
@@ -56,26 +69,26 @@ fun GlowingRingLoader(modifier: Modifier) {
             .align(Alignment.Center)
         )
 
+        // Static grey track.
         Canvas(modifier = Modifier
           .align(Alignment.Center)
           .size(150.dp), onDraw = {
-          drawCircle(color = Color.DarkGray, style = Stroke(width = 5f))
+          drawCircle(color = Color.DarkGray, style = Stroke(width = RING_STROKE_WIDTH))
         })
 
+        // Spinning quarter-circle arc on top of the track.
         Canvas(modifier = Modifier
           .align(Alignment.Center)
           .size(150.dp), onDraw = {
           drawArc(
-            color =
-            Color(0xfff9d71c),
+            color = GlowYellow,
             style = Stroke(
-              width = 5f,
+              width = RING_STROKE_WIDTH,
               cap = StrokeCap.Round,
-              join =
-              StrokeJoin.Round,
+              join = StrokeJoin.Round,
             ),
             startAngle = angle,
-            sweepAngle = 360 / 4f,
+            sweepAngle = 90f,
             useCenter = false
           )
         })

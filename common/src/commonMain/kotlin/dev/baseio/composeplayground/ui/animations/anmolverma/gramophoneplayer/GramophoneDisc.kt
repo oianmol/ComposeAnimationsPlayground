@@ -14,21 +14,39 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import dev.baseio.common.LocalWindow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import dev.baseio.common.LocalWindow
 import dev.baseio.composeplayground.contributors.NetworkImageBox
 
-val discBackground = Color(229, 236, 229)
+private val discBackground = Color(229, 236, 229)
 
-val colorRedStart = Color(230, 100, 91)
+private val colorRedStart = Color(230, 100, 91)
 
-val innerDisc = Color(52, 46, 45)
+private val innerDisc = Color(52, 46, 45)
 
+private const val ALBUM_ART_URL =
+    "https://wpimg.pixelied.com/blog/wp-content/uploads/2021/06/15134504/Spotify-Cover-Art-with-Text-Aligned-480x480.png"
+
+/** Time (ms) for one full revolution of the record. */
+private const val DISC_REVOLUTION_MS = 6000
+
+/**
+ * A music-player screen with a spinning vinyl record peeking in from the right and a curved,
+ * draggable list of album covers wrapping around it, over a blurred album-art backdrop.
+ *
+ * Techniques:
+ * - [rememberInfiniteTransition] driving a linear 0-360 degree rotation of the record.
+ * - Layered [Box] composition: blurred background ([blur]), a radial-gradient vinyl [Surface]
+ *   with elevation, and a circular-clipped album label.
+ * - [CircularList], a custom [androidx.compose.ui.layout.Layout] with fling physics that places
+ *   items along an arc.
+ *
+ * Interaction: drag the album list vertically. Album art is loaded from the network.
+ */
 @Composable
-fun GramophoneDisc() {
+fun GramophoneDisc(modifier: Modifier = Modifier) {
 
     val screenHeight = LocalWindow.current.screenHeightDp
     val screenWidth = LocalWindow.current.screenWidthDp
@@ -36,26 +54,25 @@ fun GramophoneDisc() {
 
     val centerOffset = DpOffset(screenWidth.div(2), screenHeight.div(2))
 
+    // Put the disc's top-left slightly right of the screen center so the (scaled-up) record
+    // overflows the right edge, vertically centered.
     val xOffset = centerOffset.x.plus(gramophoneSize.div(4))
     val yOffset = centerOffset.y.minus(gramophoneSize.div(2))
-
 
     val infiniteRotate = rememberInfiniteTransition()
     val rotateAnimation by infiniteRotate.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = InfiniteRepeatableSpec(
-            tween(durationMillis = 6000, easing = LinearEasing),
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = DISC_REVOLUTION_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         )
     )
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .background(discBackground)
     ) {
-
-
         AlbumArtBackground()
         BlurredAlbumArt()
         OuterRing(xOffset, yOffset, gramophoneSize, rotateAnimation)
@@ -74,9 +91,7 @@ private fun AlbumArtBackground() {
 }
 
 @Composable
-fun AlbumSongsList(
-) {
-    val albumHeight = LocalDensity.current.run { 48.dp.toPx() }
+private fun AlbumSongsList() {
     CircularList(
         modifier = Modifier.fillMaxSize(),
         circularFraction = -0.50f,
@@ -88,9 +103,9 @@ fun AlbumSongsList(
 }
 
 @Composable
-fun Album() {
+private fun Album() {
     NetworkImageBox(
-        imageUrl = "https://wpimg.pixelied.com/blog/wp-content/uploads/2021/06/15134504/Spotify-Cover-Art-with-Text-Aligned-480x480.png",
+        imageUrl = ALBUM_ART_URL,
         modifier = Modifier,
     )
 }
@@ -98,13 +113,14 @@ fun Album() {
 @Composable
 private fun BlurredAlbumArt() {
     NetworkImageBox(
-        imageUrl = "https://wpimg.pixelied.com/blog/wp-content/uploads/2021/06/15134504/Spotify-Cover-Art-with-Text-Aligned-480x480.png",
+        imageUrl = ALBUM_ART_URL,
         modifier = Modifier
             .fillMaxSize()
             .blur(16.dp),
     )
 }
 
+/** The record's center label: the album art clipped to a circle, spinning with the disc. */
 @Composable
 private fun InnerRing(
     xOffset: Dp,
@@ -113,18 +129,16 @@ private fun InnerRing(
     rotateAnimation: Float
 ) {
     NetworkImageBox(
-        imageUrl = "https://wpimg.pixelied.com/blog/wp-content/uploads/2021/06/15134504/Spotify-Cover-Art-with-Text-Aligned-480x480.png",
+        imageUrl = ALBUM_ART_URL,
         modifier = Modifier
-            .width(gramophoneSize)
-            .height(gramophoneSize)
-            .offset(x = xOffset, yOffset)
-            .clip(
-                shape = CircleShape
-            )
+            .size(gramophoneSize)
+            .offset(x = xOffset, y = yOffset)
+            .clip(shape = CircleShape)
             .rotate(rotateAnimation)
     )
 }
 
+/** The vinyl itself: a translucent dark radial gradient, scaled up around the label. */
 @Composable
 private fun OuterRing(
     xOffset: Dp,
@@ -160,6 +174,4 @@ private fun OuterRing(
                 )
         )
     }
-
-
 }

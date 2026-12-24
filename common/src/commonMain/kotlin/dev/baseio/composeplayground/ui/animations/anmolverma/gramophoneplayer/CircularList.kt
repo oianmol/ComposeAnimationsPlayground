@@ -13,7 +13,6 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.input.pointer.consumePositionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -26,15 +25,20 @@ import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-
-const val totalItemsOnScreen = 5
+/** Number of item slots that fit vertically in the list's height. */
+private const val totalItemsOnScreen = 5
 
 /**
- * Reference from https://fvilarino.medium.com/creating-a-circular-list-in-jetpack-compose-29924c70e3e0
+ * Measurement inputs for [CircularListState].
+ *
+ * @param fullDiscHeight height (px) of the list; items are laid out on a circle of this diameter.
+ * @param circularFraction how far items bulge horizontally; negative values curve to the left.
+ * @param itemCount total number of children in the list.
  */
 data class CircularListConfig(
   val fullDiscHeight: Float = 0f,
   val circularFraction: Float = 1f,
+  val itemCount: Int = 0,
 )
 
 @Stable
@@ -63,8 +67,9 @@ class CircularListStateImpl(
     stiffness = Spring.StiffnessLow,
   )
 
+  // The list can scroll until the last item sits in the center slot.
   private val minOffset: Float
-    get() = -(totalItemsOnScreen - 1) * albumHeight
+    get() = -(config.itemCount - 1).coerceAtLeast(0) * albumHeight
 
   override val verticalOffset: Float
     get() = animatable.value
@@ -74,14 +79,16 @@ class CircularListStateImpl(
 
   override val lastVisibleItem: Int
     get() = (((-verticalOffset - initialOffset) / albumHeight).toInt() + totalItemsOnScreen)
-      .coerceAtMost(totalItemsOnScreen - 1)
+      .coerceAtMost(config.itemCount - 1)
 
   override suspend fun snapTo(value: Float) {
-    val minOvershoot = -(totalItemsOnScreen - 1) * albumHeight
-    val maxOvershoot =  albumHeight
+    // While dragging, allow pulling the first item down by one slot (no overshoot at the end).
+    val minOvershoot = minOffset
+    val maxOvershoot = albumHeight
     animatable.snapTo(value.coerceIn(minOvershoot, maxOvershoot))
   }
 
+  /** Flings towards [value], snapping to the nearest whole item with a bouncy spring. */
   override suspend fun decayTo(velocity: Float, value: Float) {
     val constrainedValue = value.coerceIn(minOffset, 0f).absoluteValue
     val remainder = (constrainedValue / albumHeight) - (constrainedValue / albumHeight).toInt()
@@ -104,12 +111,18 @@ class CircularListStateImpl(
     initialOffset = (config.fullDiscHeight - albumHeight) / 2f
   }
 
+  /**
+   * Places item [index] on a circle: y follows the scroll offset, and x is the circle's
+   * half-chord sqrt(r^2 - dy^2) at the item's distance dy from the center, so items near the
+   * middle bulge out the most.
+   */
   override fun offsetFor(index: Int): IntOffset {
     val maxOffset = config.fullDiscHeight / 2f + albumHeight / 2f
     val y = (verticalOffset + initialOffset + index * albumHeight)
     val deltaFromCenter = (y - initialOffset)
     val radius = config.fullDiscHeight / 2f
-    val scaledY = deltaFromCenter.absoluteValue * 
+    // Scale dy so that an item half a slot outside the viewport maps onto the circle's edge.
+    val scaledY = deltaFromCenter.absoluteValue *
         (config.fullDiscHeight.div(2f).div(maxOffset))
     val x = if (scaledY < radius) {
       sqrt((radius * radius - scaledY * scaledY))
@@ -120,28 +133,6 @@ class CircularListStateImpl(
       x = (x * config.circularFraction).roundToInt(),
       y = y.roundToInt()
     )
-  }
-
-  override fun equals(other: Any?): Boolean {
-    if (this === other) return true
-    other as CircularListStateImpl
-
-    if (animatable.value != other.animatable.value) return false
-    if (albumHeight != other.albumHeight) return false
-    if (config != other.config) return false
-    if (initialOffset != other.initialOffset) return false
-    if (decayAnimationSpec != other.decayAnimationSpec) return false
-
-    return true
-  }
-
-  override fun hashCode(): Int {
-    var result = animatable.value.hashCode()
-    result = 31 * result + albumHeight.hashCode()
-    result = 31 * result + config.hashCode()
-    result = 31 * result + initialOffset.hashCode()
-    result = 31 * result + decayAnimationSpec.hashCode()
-    return result
   }
 
   companion object {
@@ -162,6 +153,19 @@ fun rememberCircularListState(): CircularListState {
   return state
 }
 
+/**
+ * A vertically draggable list whose items are laid out along an arc, like entries on a wheel.
+ * Flinging snaps to the nearest item with a bouncy spring.
+ *
+ * Techniques:
+ * - A custom [Layout] that measures every child to a fixed slot size and places only the visible
+ *   ones at positions computed by [CircularListState.offsetFor].
+ * - Low-level gesture handling in [pointerInput] ([awaitFirstDown] + [verticalDrag]) with a
+ *   [VelocityTracker] and [splineBasedDecay] to predict the fling target.
+ * - An [Animatable] scroll offset that is snapped while dragging and spring-animated afterwards.
+ *
+ * Based on https://fvilarino.medium.com/creating-a-circular-list-in-jetpack-compose-29924c70e3e0
+ */
 @Composable
 fun CircularList(
   modifier: Modifier = Modifier,
@@ -186,6 +190,7 @@ fun CircularList(
       CircularListConfig(
         fullDiscHeight = consMaxHeight.toFloat(),
         circularFraction = circularFraction,
+        itemCount = placeables.size,
       )
     )
     layout(
@@ -201,7 +206,7 @@ fun CircularList(
 
 private fun Modifier.drag(
   state: CircularListState,
-) = pointerInput(Unit) {
+) = pointerInput(state) {
   val decay = splineBasedDecay<Float>(this)
   coroutineScope {
     while (true) {
@@ -210,14 +215,16 @@ private fun Modifier.drag(
       val tracker = VelocityTracker()
       awaitPointerEventScope {
         verticalDrag(pointerId) { change ->
+          // Follow the finger 1:1 while dragging.
           val verticalDragOffset = state.verticalOffset + change.positionChange().y
           launch {
             state.snapTo(verticalDragOffset)
           }
           tracker.addPosition(change.uptimeMillis, change.position)
-          change.consumePositionChange()
+          change.consume()
         }
       }
+      // On release, predict where a natural fling would end and settle there.
       val velocity = tracker.calculateVelocity().y
       val targetValue = decay.calculateTargetValue(state.verticalOffset, velocity)
       launch {
