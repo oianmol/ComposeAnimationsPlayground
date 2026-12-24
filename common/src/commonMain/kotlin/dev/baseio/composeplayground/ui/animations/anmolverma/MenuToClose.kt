@@ -17,12 +17,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import dev.baseio.composeplayground.contributors.AnmolVerma
 
-
 /**
- * https://twitter.com/amos_gyamfi/status/1491506689408909316
+ * Hamburger-menu-to-close morph: the top and bottom bars rotate +/-48 degrees into an "X" on a
+ * bouncy spring while the middle bar is removed (and pops back in with a scale/fade on reopen).
+ *
+ * Techniques:
+ * - [animateFloatAsState] with an underdamped [spring] for rotation, scale and alpha.
+ * - [graphicsLayer] rotation around an off-center [TransformOrigin] so the bars cross neatly.
+ * - Swapping the container height and [Arrangement] to pull the remaining bars together.
+ *
+ * Tap the menu icon to toggle between menu and close.
+ *
+ * Inspired by https://twitter.com/amos_gyamfi/status/1491506689408909316
  */
 @Composable
-fun MenuToClose(modifier: Modifier) {
+fun MenuToClose(modifier: Modifier = Modifier) {
   Surface(modifier.background(MaterialTheme.colors.background)) {
 
     var isRotated by remember {
@@ -34,23 +43,23 @@ fun MenuToClose(modifier: Modifier) {
 
     val rotateFirst by animateFloatAsState(
       targetValue = if (isRotated) 48f else 0f,
-      animationSpec = springSpec(),
+      animationSpec = menuSpring,
     )
     val rotateSecond by animateFloatAsState(
       targetValue = if (isRotated) -48f else 0f,
-      animationSpec = springSpec(),
+      animationSpec = menuSpring,
     )
     val hiddenFirst by animateFloatAsState(
       targetValue = if (isHidden) 0f else 1f,
-      animationSpec = springSpec(),
+      animationSpec = menuSpring,
     )
 
-    Column() {
+    Column {
       Column(
         Modifier
           .align(Alignment.CenterHorizontally)
           .padding(32.dp)
-          .height(if(isHidden) 40.dp else 50.dp)
+          .height(if (isHidden) 40.dp else 50.dp)
           .clickable {
             isRotated = !isRotated
             isHidden = !isHidden
@@ -61,44 +70,42 @@ fun MenuToClose(modifier: Modifier) {
           Modifier
             .graphicsLayer(
               shape = RoundedCornerShape(8.dp),
+              clip = true,
               rotationZ = rotateFirst,
               transformOrigin = TransformOrigin(0.3f, 0.3f)
             )
             .width(64.dp)
             .background(MaterialTheme.colors.onBackground)
             .height(10.dp)
-
         )
 
+        // The middle bar leaves composition once hidden, so its fade/scale only shows on re-entry.
         if (!isHidden) {
           Box(
             Modifier
               .graphicsLayer(
                 shape = RoundedCornerShape(8.dp),
+                clip = true,
                 scaleX = hiddenFirst, scaleY = hiddenFirst, alpha = hiddenFirst
               )
               .width(64.dp)
               .height(10.dp)
               .background(MaterialTheme.colors.onBackground)
-
           )
         }
-
 
         Box(
           Modifier
             .graphicsLayer(
               shape = RoundedCornerShape(8.dp),
+              clip = true,
               rotationZ = rotateSecond,
               transformOrigin = TransformOrigin(0.3f, 0.3f)
             )
             .width(64.dp)
             .height(10.dp)
             .background(MaterialTheme.colors.onBackground)
-
         )
-
-
       }
 
       Box(
@@ -112,6 +119,5 @@ fun MenuToClose(modifier: Modifier) {
   }
 }
 
-@Composable
-private fun springSpec(): SpringSpec<Float> =
-  spring(0.35f, stiffness = 300f)
+/** Underdamped spring (damping ratio 0.35) for a playful overshoot. */
+private val menuSpring: SpringSpec<Float> = spring(dampingRatio = 0.35f, stiffness = 300f)

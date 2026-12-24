@@ -42,14 +42,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
-val bgColor = Color(20, 47, 65)
-val greenAndroidColor = Color(113, 217, 140)
-val blueColor = Color(83, 132, 237)
+private val bgColor = Color(20, 47, 65)
+private val greenAndroidColor = Color(113, 217, 140)
+private val blueColor = Color(83, 132, 237)
+
+/** Corner radii (px) that make the rounded rects read as ovals/circles. */
+private const val OVAL_CORNER_RADIUS_X = 400f
+private const val OVAL_CORNER_RADIUS_Y = 360f
 
 /**
- * https://twitter.com/androiddev/status/1504564052026081286?s=12
+ * Recreation of the Android Developers "MAD Skills" (Modern Android Development) intro.
+ *
+ * Sequence (starts after a 5s delay):
+ * 1. A green filled oval and a blue outlined oval slide in from opposite edges, morphing into
+ *    circles as they meet in the center, then fly back out as ovals.
+ * 2. "Modern Android Development" slides in, collapses into "MAD Skills", and moves up while the
+ *    Language / Tools / APIs / Distribution list slides in from the bottom.
+ * 3. The ovals re-enter from the corners as vertical pills to frame the text.
+ *
+ * Techniques: many [Animatable]s choreographed with coroutines (parallel `launch` + `joinAll`,
+ * sequential `animateTo`, `delay`), `Canvas.drawRoundRect` for the morphing ovals,
+ * `Modifier.offset { }` driven by animated pixel values, [AnimatedVisibility] and
+ * [buildAnnotatedString] for the two-color title.
+ *
+ * Inspired by https://twitter.com/androiddev/status/1504564052026081286?s=12
  */
-
 @Composable
 fun AndroidMadSkills() {
   val widthDP = LocalWindow.current.screenWidthDp
@@ -81,13 +98,12 @@ fun AndroidMadSkills() {
   }
 
   val cornerRadiusX = remember {
-    Animatable(400f)
+    Animatable(OVAL_CORNER_RADIUS_X)
   }
 
   val cornerRadiusY = remember {
-    Animatable(360f)
+    Animatable(OVAL_CORNER_RADIUS_Y)
   }
-
 
   val secondOvalX = remember {
     Animatable(widthPX)
@@ -135,7 +151,6 @@ fun AndroidMadSkills() {
     mutableStateOf(false)
   }
 
-
   LaunchedEffect(key1 = true, block = {
     delay(5000)
     firstFrameFirstJob(
@@ -170,8 +185,7 @@ fun AndroidMadSkills() {
         ltadY,
         heightPX.div(2.8f),
         alphaLTADColumn,
-
-        )
+      )
 
       secondFrameCirclesJob(
         firstOvalX,
@@ -180,12 +194,10 @@ fun AndroidMadSkills() {
         secondOvalY,
         ovalHeight,
         ovalWidth,
-        ovalSizePx, widthPX, heightPX, animationScope,showCreator
+        ovalSizePx, widthPX, heightPX, animationScope, showCreator
       )
     }
-
   })
-
 
   Box(
     modifier = Modifier
@@ -223,7 +235,8 @@ fun AndroidMadSkills() {
   }
 }
 
-fun secondFrameCirclesJob(
+/** Frame 3: snap the ovals off-screen near the corners, then bring them back as vertical pills. */
+private fun secondFrameCirclesJob(
   firstOvalX: Animatable<Float, AnimationVector1D>,
   firstOvalY: Animatable<Float, AnimationVector1D>,
   secondOvalX: Animatable<Float, AnimationVector1D>,
@@ -237,28 +250,28 @@ fun secondFrameCirclesJob(
   showCreator: MutableState<Boolean>,
 ) {
   animationScope.launch {
-    animationScope.launch {
-      firstOvalX.snapTo(widthPX.times(2.2f))
-      firstOvalY.snapTo(heightPX.times(-0.2f))
-      secondOvalX.snapTo(widthPX.times(-0.6f))
-      secondOvalY.snapTo(heightPX.times(-0.8f))
-      delay(500)
-      firstOvalX.animateTo(widthPX.times(0.8f))
-      firstOvalY.animateTo(heightPX.times(0.2f))
-      secondOvalX.animateTo(widthPX.times(0.6f))
-      secondOvalY.animateTo(heightPX.times(0.8f))
-      animationScope.launch {
-        ovalHeight.animateTo(ovalSizePx.times(2))
-        ovalWidth.animateTo(ovalSizePx)
-        secondOvalY.animateTo(heightPX.times(0.4f), tween(durationMillis = 500, delayMillis = 400))
-        showCreator.value = true
-      }
-    }
-
+    firstOvalX.snapTo(widthPX.times(2.2f))
+    firstOvalY.snapTo(heightPX.times(-0.2f))
+    secondOvalX.snapTo(widthPX.times(-0.6f))
+    secondOvalY.snapTo(heightPX.times(-0.8f))
+    delay(500)
+    firstOvalX.animateTo(widthPX.times(0.8f))
+    firstOvalY.animateTo(heightPX.times(0.2f))
+    secondOvalX.animateTo(widthPX.times(0.6f))
+    secondOvalY.animateTo(heightPX.times(0.8f))
+    // Swap width/height so both ovals become vertical pills.
+    ovalHeight.animateTo(ovalSizePx.times(2))
+    ovalWidth.animateTo(ovalSizePx)
+    secondOvalY.animateTo(heightPX.times(0.4f), tween(durationMillis = 500, delayMillis = 400))
+    showCreator.value = true
   }
 }
 
-fun secondFrameJob(
+/**
+ * Frame 2: fade in "Modern Android Development", slide it, swap to "MAD Skills",
+ * then move the title up while the LTAD list slides in from the bottom.
+ */
+private fun secondFrameJob(
   madTextX: Animatable<Float, AnimationVector1D>,
   madTextY: Animatable<Float, AnimationVector1D>,
   animationScope: CoroutineScope,
@@ -271,8 +284,7 @@ fun secondFrameJob(
   ltadY: Animatable<Float, AnimationVector1D>,
   ltadYEnd: Float,
   alphaColumn: Animatable<Float, AnimationVector1D>,
-
-  ) {
+) {
   animationScope.launch {
     makeMadAlpha.animateTo(1f, tween(durationMillis = 300))
     madTextX.animateTo(towardsCenter, tween(durationMillis = 1000))
@@ -293,7 +305,6 @@ fun secondFrameJob(
     delay(400)
     alphaColumn.animateTo(0.2f, tween(800))
   }
-
 }
 
 @Composable
@@ -368,12 +379,12 @@ private fun FrameTwo(
     )
   }
   LTADColumn(ltadX.value, ltadY.value, alphaColumn.value)
-
 }
 
+/** Language / Tools / APIs / Distribution list. */
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
-fun LTADColumn(ltadX: Float, ltadY: Float, alpha: Float) {
+private fun LTADColumn(ltadX: Float, ltadY: Float, alpha: Float) {
   Column(Modifier.offset { IntOffset(ltadX.toInt(), ltadY.toInt()) }) {
     ListItem(icon = {
       Icon(
@@ -409,7 +420,7 @@ fun LTADColumn(ltadX: Float, ltadY: Float, alpha: Float) {
       )
     }, text = {
       Text(text = "APIs", style = Typography.h5.copy(fontWeight = FontWeight.Bold))
-    })
+    }) // no alpha: "APIs" stays fully visible (highlighted) when the other items dim to 0.2
     Spacer(modifier = Modifier.height(8.dp))
     ListItem(icon = {
       Icon(
@@ -428,8 +439,8 @@ private fun FrameOne(
   firstOvalY: Animatable<Float, AnimationVector1D>,
   cornerRadiusX: Animatable<Float, AnimationVector1D>,
   cornerRadiusY: Animatable<Float, AnimationVector1D>,
-  ovalScaleX: Animatable<Float, AnimationVector1D>,
-  ovalScaleY: Animatable<Float, AnimationVector1D>,
+  ovalWidth: Animatable<Float, AnimationVector1D>,
+  ovalHeight: Animatable<Float, AnimationVector1D>,
   secondOvalX: Animatable<Float, AnimationVector1D>,
   secondOvalY: Animatable<Float, AnimationVector1D>
 ) {
@@ -439,10 +450,10 @@ private fun FrameOne(
     cornerRadiusX.value,
     cornerRadiusY.value,
     greenAndroidColor,
-    false,
-    0f,
-    ovalScaleX.value,
-    ovalScaleY.value
+    isBorder = false,
+    borderStroke = 0f,
+    widthPx = ovalWidth.value,
+    heightPx = ovalHeight.value
   )
   Oval(
     secondOvalX.value,
@@ -450,26 +461,29 @@ private fun FrameOne(
     cornerRadiusX.value,
     cornerRadiusY.value,
     blueColor,
-    true,
-    18f,
-    ovalScaleX.value,
-    ovalScaleY.value
+    isBorder = true,
+    borderStroke = 18f,
+    widthPx = ovalWidth.value,
+    heightPx = ovalHeight.value
   )
 }
 
+/** Frame 1a: both ovals slide to the center while morphing into circles. Suspends until done. */
 private suspend fun firstFrameFirstJob(
   widthPX: Float,
   ovalSizePx: Float,
   animationScope: CoroutineScope,
   firstOvalX: Animatable<Float, AnimationVector1D>,
   secondOvalX: Animatable<Float, AnimationVector1D>,
-  ovalScaleX: Animatable<Float, AnimationVector1D>,
-  ovalScaleY: Animatable<Float, AnimationVector1D>,
+  ovalWidth: Animatable<Float, AnimationVector1D>,
+  ovalHeight: Animatable<Float, AnimationVector1D>,
   cornerRadiusX: Animatable<Float, AnimationVector1D>,
   cornerRadiusY: Animatable<Float, AnimationVector1D>,
 ) {
+  // The circles end up side by side around the horizontal center: the green one ends exactly at
+  // the center line, the blue one starts half a circle to the right of it.
   val firstOvalWhenCenter = (widthPX / 2).minus(ovalSizePx)
-  val secondOvalWhenCenter = widthPX.minus((widthPX / 2)).plus(ovalSizePx.div(2))
+  val secondOvalWhenCenter = (widthPX / 2).plus(ovalSizePx.div(2))
 
   val firstFrameJob1 = animationScope.launch {
     // bring first oval to center
@@ -479,28 +493,26 @@ private suspend fun firstFrameFirstJob(
     )
   }
   val firstFrameJob2 = animationScope.launch {
-    // bring first oval to center
+    // bring second oval to center
     secondOvalX.animateTo(
       secondOvalWhenCenter,
       tween(durationMillis = 1000, easing = FastOutLinearInEasing)
     )
   }
   val firstFrameJob3 = animationScope.launch {
-    // make these ovals as circle
-    ovalScaleX.animateTo(ovalSizePx, tween(durationMillis = 1000, easing = FastOutLinearInEasing))
+    // make these ovals as circle (width == height)
+    ovalWidth.animateTo(ovalSizePx, tween(durationMillis = 1000, easing = FastOutLinearInEasing))
   }
   val firstFrameJob4 = animationScope.launch {
-    // make these ovals as circle
-    ovalScaleY.animateTo(ovalSizePx, tween(durationMillis = 1000, easing = FastOutLinearInEasing))
+    ovalHeight.animateTo(ovalSizePx, tween(durationMillis = 1000, easing = FastOutLinearInEasing))
   }
 
   val cornerRadiusXJob = animationScope.launch {
-    // make these ovals as circle
-    cornerRadiusX.animateTo(400f, tween(durationMillis = 800, easing = FastOutLinearInEasing))
+    cornerRadiusX.animateTo(OVAL_CORNER_RADIUS_X, tween(durationMillis = 800, easing = FastOutLinearInEasing))
   }
   val cornerRadiusYJob = animationScope.launch {
-    // make these ovals as circle
-    cornerRadiusY.animateTo(400f, tween(durationMillis = 800, easing = FastOutLinearInEasing))
+    // equal radii on both axes -> circle
+    cornerRadiusY.animateTo(OVAL_CORNER_RADIUS_X, tween(durationMillis = 800, easing = FastOutLinearInEasing))
   }
 
   joinAll(
@@ -513,14 +525,18 @@ private suspend fun firstFrameFirstJob(
   )
 }
 
+/**
+ * Frame 1b: the ovals fly back out to the edges, turning back into horizontal ovals.
+ * [aboutToFinish] fires 800ms in, so frame 2 overlaps the tail of this one.
+ */
 private suspend fun firstFrameSecondJob(
   animationScope: CoroutineScope,
   firstOvalX: Animatable<Float, AnimationVector1D>,
   ovalSizePx: Float,
   secondOvalX: Animatable<Float, AnimationVector1D>,
   widthPX: Float,
-  ovalScaleX: Animatable<Float, AnimationVector1D>,
-  ovalScaleY: Animatable<Float, AnimationVector1D>,
+  ovalWidth: Animatable<Float, AnimationVector1D>,
+  ovalHeight: Animatable<Float, AnimationVector1D>,
   cornerRadiusX: Animatable<Float, AnimationVector1D>,
   cornerRadiusY: Animatable<Float, AnimationVector1D>,
   aboutToFinish: () -> Unit
@@ -530,38 +546,35 @@ private suspend fun firstFrameSecondJob(
     aboutToFinish.invoke()
   }
   val secondFrameJob1 = animationScope.launch {
-    // bring first oval to center
+    // move first oval off the left edge
     firstOvalX.animateTo(
       0f.minus(ovalSizePx.times(2)),
       tween(durationMillis = 1000, easing = FastOutLinearInEasing)
     )
   }
   val secondFrameJob2 = animationScope.launch {
-    // bring first oval to center
+    // move second oval off the right edge
     secondOvalX.animateTo(
       widthPX.plus(ovalSizePx.times(2)),
       tween(durationMillis = 1000, easing = FastOutLinearInEasing)
     )
   }
   val secondFrameJob3 = animationScope.launch {
-    // make these ovals as circle
-    ovalScaleX.animateTo(
+    // back to a 2:1 oval
+    ovalWidth.animateTo(
       ovalSizePx.times(2),
       tween(durationMillis = 800, easing = FastOutLinearInEasing)
     )
   }
   val secondFrameJob4 = animationScope.launch {
-    // make these ovals as circle
-    ovalScaleY.animateTo(ovalSizePx, tween(durationMillis = 800, easing = FastOutLinearInEasing))
+    ovalHeight.animateTo(ovalSizePx, tween(durationMillis = 800, easing = FastOutLinearInEasing))
   }
 
   val cornerRadiusXJob = animationScope.launch {
-    // make these ovals as circle
-    cornerRadiusX.animateTo(400f, tween(durationMillis = 800, easing = FastOutLinearInEasing))
+    cornerRadiusX.animateTo(OVAL_CORNER_RADIUS_X, tween(durationMillis = 800, easing = FastOutLinearInEasing))
   }
   val cornerRadiusYJob = animationScope.launch {
-    // make these ovals as circle
-    cornerRadiusY.animateTo(360f, tween(durationMillis = 800, easing = FastOutLinearInEasing))
+    cornerRadiusY.animateTo(OVAL_CORNER_RADIUS_Y, tween(durationMillis = 800, easing = FastOutLinearInEasing))
   }
 
   joinAll(
@@ -574,8 +587,9 @@ private suspend fun firstFrameSecondJob(
   )
 }
 
+/** A filled or stroked rounded rect positioned and sized in pixels. */
 @Composable
-fun Oval(
+private fun Oval(
   xValue: Float,
   yValue: Float,
   cornerRadiusX: Float,
@@ -583,18 +597,17 @@ fun Oval(
   backgroundColor: Color,
   isBorder: Boolean,
   borderStroke: Float,
-  scaleX: Float,
-  scaleY: Float
+  widthPx: Float,
+  heightPx: Float
 ) {
 
   val width = with(LocalDensity.current) {
-    scaleX.toDp()
+    widthPx.toDp()
   }
 
   val height = with(LocalDensity.current) {
-    scaleY.toDp()
+    heightPx.toDp()
   }
-
 
   Canvas(modifier = Modifier
     .width(width)

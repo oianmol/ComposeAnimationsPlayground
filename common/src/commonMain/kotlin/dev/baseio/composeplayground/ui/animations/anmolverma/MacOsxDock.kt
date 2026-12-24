@@ -11,10 +11,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.scale
@@ -31,6 +29,20 @@ import dev.baseio.common.PainterRes
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 
+/** Pixels the finger must travel (after the long press) before the highlight moves to a neighbour icon. */
+private const val DRAG_SENSITIVITY_PX = 80
+
+/**
+ * A macOS-style dock with magnifying app icons over a wallpaper.
+ *
+ * On desktop, hovering an icon magnifies it (via the platform-specific [desktopModifier]).
+ * On touch devices, long-press an icon and then drag left/right to move the magnification
+ * across the dock, with haptic feedback on each step.
+ *
+ * Techniques: `animateFloatAsState`/`animateDpAsState` for scale, lift and z-index,
+ * `pointerInput` + `detectDragGesturesAfterLongPress`, toggling `LazyRow.userScrollEnabled`
+ * while a gesture is active, and `expect`/`actual` modifiers for desktop pointer hover.
+ */
 @Composable
 fun MacOsxDock() {
     Box(
@@ -55,7 +67,6 @@ private fun BoxScope.DockBox() {
     IconsRow()
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun BoxScope.IconsRow() {
     var canAcceptTouchScroll by remember {
@@ -76,8 +87,7 @@ private fun BoxScope.IconsRow() {
     }
     LazyRow(
         state = listState,
-        modifier =
-        Modifier.Companion
+        modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -114,28 +124,27 @@ private fun BoxScope.IconsRow() {
                             gestureConsumed = false
                             indexSelected = 0
                         },
-                        onDrag = { change, dragAmount ->
+                        onDrag = { _, dragAmount ->
                             var isMovingLeft = false
                             var isMovingRight = false
 
-                            val sensitivity = 80
+                            // Accumulate horizontal movement; once it crosses the threshold, step one icon.
                             swipeOffset += dragAmount.x
                             when {
-                                swipeOffset > sensitivity -> {
+                                swipeOffset > DRAG_SENSITIVITY_PX -> {
                                     if (!gestureConsumed) {
                                         isMovingRight = true
                                         gestureConsumed = true
                                     }
                                 }
 
-                                swipeOffset < -sensitivity -> {
+                                swipeOffset < -DRAG_SENSITIVITY_PX -> {
                                     if (!gestureConsumed) {
                                         isMovingLeft = true
                                         gestureConsumed = true
                                     }
                                 }
                             }
-
 
                             when {
                                 isMovingLeft -> {
@@ -160,14 +169,13 @@ private fun BoxScope.IconsRow() {
                                     swipeOffset = 0f
                                 }
                             }
-
-
                         })
                 })
         }
     }
 }
 
+/** Hover enter/exit handling on desktop; a no-op on touch platforms. */
 expect fun Modifier.Companion.desktopModifier(enter: () -> Unit, exit: () -> Unit): Modifier
 
 private fun enableAnimationIndex(
@@ -189,10 +197,11 @@ private fun disableAnimationForIndex(hapticFeedback: HapticFeedback) {
     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 }
 
+/** Translucent dock background. */
 @Composable
 private fun BoxScope.BGBlur() {
     Box(
-        modifier = Modifier.Companion
+        modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.BottomCenter)
             .background(
@@ -205,8 +214,12 @@ private fun BoxScope.BGBlur() {
     )
 }
 
+/**
+ * A single dock icon that magnifies, lifts and moves above its neighbours while
+ * [MyDockIcon.shouldAnimate] is true. Changes are pushed through [MyDockIcon.changeObserver].
+ */
 @Composable
-fun DockIcon(icon: MyDockIcon, modifier: Modifier) {
+fun DockIcon(icon: MyDockIcon, modifier: Modifier = Modifier) {
     var shouldAnimate by remember {
         mutableStateOf(icon.shouldAnimate)
     }
@@ -218,11 +231,11 @@ fun DockIcon(icon: MyDockIcon, modifier: Modifier) {
         tween(350)
     )
 
-    LaunchedEffect(key1 = Unit, block = {
+    LaunchedEffect(icon) {
         icon.changeObserver.receiveAsFlow().collect {
             shouldAnimate = icon.shouldAnimate
         }
-    })
+    }
 
     Image(
         painter = icon.drawable.invoke(),
@@ -235,6 +248,7 @@ fun DockIcon(icon: MyDockIcon, modifier: Modifier) {
     )
 }
 
+/** Mutable model of one dock icon; [onAnimateRequested] notifies the matching [DockIcon] to re-read its state. */
 data class MyDockIcon(var drawable: @Composable () -> Painter) {
     var scaledValue: Float = 2f
     var zIndex = 100f
@@ -272,11 +286,3 @@ val icons = listOf(
     MyDockIcon { PainterRes.music() },
     MyDockIcon { PainterRes.stocks() },
 )
-
-
-@Composable
-fun PreviewMacOsxDock() {
-    MaterialTheme {
-        MacOsxDock()
-    }
-}

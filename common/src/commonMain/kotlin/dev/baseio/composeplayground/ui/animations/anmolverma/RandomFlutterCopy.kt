@@ -32,6 +32,23 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.absoluteValue
 
+/** Sheet height (dp) and its extra growth (dp) while a page is fully settled. */
+private const val SheetBaseHeightDp = 400
+private const val SheetHeightDeltaDp = 60
+
+/**
+ * A Compose port of a Flutter onboarding screen ("Find Trending GitHub repositories"):
+ * the Octocat floats over a background while a [BottomSheetScaffold] hosts a two-page
+ * [HorizontalPager]. As you swipe between pages the sheet height, the "Get Started" button
+ * width/position and the "Sign in" hint alpha are all interpolated from the pager's
+ * scroll offset, so the chrome morphs continuously with the gesture.
+ *
+ * Techniques: rememberInfiniteTransition (floating avatar), pager-offset-driven animation
+ * via `calculateCurrentOffsetForPage`, programmatic `animateScrollToPage`/`scrollToPage`,
+ * and expanding a bottom sheet from a [LaunchedEffect] on first composition.
+ *
+ * Interaction: swipe the sheet's pager, or tap "Get Started" / the back arrow.
+ */
 @OptIn(ExperimentalMaterialApi::class, ExperimentalPagerApi::class)
 @Composable
 fun RandomFlutterCopy() {
@@ -50,19 +67,18 @@ fun RandomFlutterCopy() {
 
     val scope = rememberCoroutineScope()
 
+    // Open the sheet once when the screen first appears.
     LaunchedEffect(key1 = true, block = {
-        scope.launch {
-            if (bottomSheetScaffoldState.bottomSheetState.isCollapsed) {
-                bottomSheetScaffoldState.bottomSheetState.expand()
-            } else {
-                bottomSheetScaffoldState.bottomSheetState.collapse()
-            }
+        if (bottomSheetScaffoldState.bottomSheetState.isCollapsed) {
+            bottomSheetScaffoldState.bottomSheetState.expand()
+        } else {
+            bottomSheetScaffoldState.bottomSheetState.collapse()
         }
     })
     val pagerState = rememberPagerState()
 
     var height by remember {
-        mutableStateOf((400 + pagerState.currentPage * 60).toFloat())
+        mutableStateOf((SheetBaseHeightDp + pagerState.currentPage * SheetHeightDeltaDp).toFloat())
     }
 
     var buttonBottomOffset by remember {
@@ -73,7 +89,8 @@ fun RandomFlutterCopy() {
         mutableStateOf(50f)
     }
 
-    var offset by remember {
+    // Alpha of the "Sign in" hint: 1 when a page is settled, fading out mid-swipe.
+    var signInAlpha by remember {
         mutableStateOf(0f)
     }
 
@@ -86,20 +103,25 @@ fun RandomFlutterCopy() {
                         .height(height.dp),
                     count = 2, state = pagerState,
                 ) { page ->
+                    // calculateCurrentOffsetForPage(page) is 0 when this page is settled and
+                    // grows towards ±1 as it scrolls away, so (1 - |offset|) is a 0..1
+                    // "how settled is this page" fraction used to interpolate the chrome.
+                    // NOTE: `400 + 1 - |offset| * 60` is kept as-is to preserve the current look,
+                    // although `400 + (1 - |offset|) * 60` was probably intended.
                     LaunchedEffect(pagerState.currentPageOffset) {
                         buttonBottomOffset =
                             32 + (1 - calculateCurrentOffsetForPage(page).absoluteValue).times(48)
-                        height = ((400 + 1 - abs(
+                        height = ((SheetBaseHeightDp + 1 - abs(
                             calculateCurrentOffsetForPage(page)
-                        ) * 60))
+                        ) * SheetHeightDeltaDp))
                         getStartedWidth =
                             120 + (1 - calculateCurrentOffsetForPage(page).absoluteValue) * 12
-                        offset = 1 - abs(calculateCurrentOffsetForPage(page))
+                        signInAlpha = 1 - abs(calculateCurrentOffsetForPage(page))
                     }
 
                     when (page) {
                         0 -> {
-                            CardOne(
+                            IntroPage(
                                 Modifier
                                     .fillMaxWidth()
                                     .fillMaxHeight()
@@ -108,7 +130,7 @@ fun RandomFlutterCopy() {
                         }
 
                         1 -> {
-                            CardTwo(
+                            CreateAccountPage(
                                 Modifier
                                     .fillMaxWidth()
                                     .fillMaxHeight()
@@ -121,7 +143,6 @@ fun RandomFlutterCopy() {
                         }
                     }
                 }
-                /* Add code later */
 
                 GetStartedButton(
                     Modifier
@@ -135,14 +156,13 @@ fun RandomFlutterCopy() {
                     scope
                 )
 
-
                 Text(
                     text = "Already have an account ? Sign in...",
                     style = Typography.subtitle1.copy(color = Color.Gray),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(12.dp)
-                        .alpha(offset)
+                        .alpha(signInAlpha)
                 )
             }
         },
@@ -157,17 +177,14 @@ fun RandomFlutterCopy() {
         ) {
             BackgroundImageGithub(bgImageScaleFactor = 1f)
             GithubAvatar(githubAvatarX = 80f, githubAvatarY = offY)
-
         }
     }
-
-
 }
 
 @OptIn(ExperimentalPagerApi::class)
 @Composable
-fun GetStartedButton(
-    modifier: Modifier,
+private fun GetStartedButton(
+    modifier: Modifier = Modifier,
     pagerState: PagerState,
     scope: CoroutineScope,
 ) {
@@ -204,7 +221,7 @@ fun GetStartedButton(
 }
 
 @Composable
-fun CardTwo(modifier: Modifier, backPressed: () -> Unit) {
+private fun CreateAccountPage(modifier: Modifier = Modifier, backPressed: () -> Unit) {
 
     Column(modifier) {
         Row {
@@ -222,13 +239,13 @@ fun CardTwo(modifier: Modifier, backPressed: () -> Unit) {
                 modifier = Modifier.padding(vertical = 8.dp)
             )
         }
-        Username()
-        Username()
+        EmailField()
+        EmailField()
     }
 }
 
 @Composable
-fun Username() {
+private fun EmailField() {
 
     var email by remember {
         mutableStateOf("")
@@ -267,9 +284,8 @@ fun Username() {
     )
 }
 
-
 @Composable
-fun CardOne(modifier: Modifier) {
+private fun IntroPage(modifier: Modifier = Modifier) {
     Column(modifier) {
         Text(
             text = "Find Trending\nGithub repositories",

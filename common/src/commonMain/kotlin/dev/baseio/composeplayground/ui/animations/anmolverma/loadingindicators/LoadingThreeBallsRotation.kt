@@ -11,19 +11,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
+/**
+ * A row of three dots that spins continuously around its centre.
+ *
+ * Techniques: [rememberInfiniteTransition] with a linear tween. Only a half turn (0..180 degrees)
+ * is animated and then restarted: because the row is symmetric, 180 degrees looks identical to
+ * 0, so the loop is seamless.
+ *
+ * @param size dot diameter in dp.
+ * @param speed base timing in seconds; one half turn takes `speed * 1.5` seconds.
+ */
 @Composable
 fun LoadingThreeBallsRotation(color: Color = Color.Black, size: Int = 50, speed: Double = 0.5) {
     val timing = speed * 1.5
 
     val maxCounter = 3
     val infiniteTransition = rememberInfiniteTransition()
-    val isAnimating by infiniteTransition.animateFloat(
+    val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 180f,
         animationSpec = infiniteRepeatable(
@@ -32,8 +39,12 @@ fun LoadingThreeBallsRotation(color: Color = Color.Black, size: Int = 50, speed:
         )
     )
 
-    Row(Modifier.rotate(isAnimating), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        repeat(maxCounter) { index ->
+    Row(
+        Modifier.rotate(rotation),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        repeat(maxCounter) {
             Box(
                 modifier = Modifier
                     .size(size.dp)

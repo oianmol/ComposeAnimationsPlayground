@@ -1,14 +1,17 @@
 package dev.baseio.composeplayground.ui.animations.anmolverma.pulltorefresh.particlesystem
 
 import androidx.compose.ui.geometry.Offset
-import kotlinx.coroutines.delay
 import kotlin.random.Random
 
+/**
+ * Stars scattered over a viewport. Positions are fixed (seeded by [particleCount] so the layout
+ * is stable between runs); [update] re-randomises every star's radius and alpha to twinkle.
+ */
 class StarParticleSystem(
   override val viewPortWidth: Float,
-  override val viewPortHeight: Float, override val particleCount: Int
-) :
-  ParticleSystem() {
+  override val viewPortHeight: Float,
+  override val particleCount: Int
+) : ParticleSystem() {
 
   private val random = Random(particleCount)
 
@@ -16,9 +19,9 @@ class StarParticleSystem(
     prepare()
   }
 
+  /** Re-randomises every star once. The caller decides how often to call this. */
   override suspend fun update() {
     particles.forEach {
-      delay(50)
       it.scale = Random.nextDouble(1.0, 3.0).toFloat()
       it.alpha = Random.nextDouble(0.0, 1.0).toFloat()
     }

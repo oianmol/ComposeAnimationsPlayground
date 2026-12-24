@@ -8,12 +8,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
+/**
+ * Three dots that hop up one after another, like a wave passing through them.
+ *
+ * Techniques: a [LaunchedEffect] ticker selects the active dot; each dot animates a vertical
+ * [offset] with [animateFloatAsState]. The tween lasts two ticks, so a dot is still settling
+ * while the next one starts rising, which smooths the wave.
+ *
+ * @param size dot diameter in dp; the hop distance is `size / 10` dp each way.
+ * @param speed base timing in seconds; the active dot advances every `speed / 2` seconds.
+ */
 @Composable
 fun LoadingThreeBallsBouncing(color: Color = Color.Black, size: Int = 50, speed: Double = 0.5) {
     val maxCounter = 3
@@ -22,24 +30,19 @@ fun LoadingThreeBallsBouncing(color: Color = Color.Black, size: Int = 50, speed:
     }
     val timing = speed / 2
 
-
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(key1 = speed, block = {
-        scope.launch {
-            while (true) {
-                delay(timing.times(1000).toLong())
-                counter = if (counter == maxCounter - 1) 0 else counter + 1.also { counter = it }
-            }
+    // Runs in the effect's scope so it is cancelled/restarted when `speed` changes.
+    LaunchedEffect(key1 = speed) {
+        while (true) {
+            delay(timing.times(1000).toLong())
+            counter = (counter + 1) % maxCounter
         }
-    })
+    }
 
     Row(Modifier, verticalAlignment = Alignment.CenterVertically) {
         repeat(maxCounter) { index ->
             EachCircle(size, counter, index, color, timing)
         }
     }
-
 }
 
 @Composable

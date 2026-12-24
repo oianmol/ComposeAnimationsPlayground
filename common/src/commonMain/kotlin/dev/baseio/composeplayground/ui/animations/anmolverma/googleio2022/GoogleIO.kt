@@ -16,7 +16,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -26,13 +25,27 @@ import androidx.compose.ui.zIndex
 import dev.baseio.composeplayground.ui.animations.anmolverma.drawText
 import kotlinx.coroutines.launch
 
-val ioBGColor = Color(254, 254, 254)
+private val ioBGColor = Color(254, 254, 254)
 val colorBlue = Color(82, 146, 247)
-val colorYellow = Color(245, 194, 66)
+private val colorYellow = Color(245, 194, 66)
 val colorGreen = Color(91, 176, 103)
 val colorOrange = Color(236, 119, 83)
-val black = Color(58, 63, 64)
+private val black = Color(58, 63, 64)
 
+/**
+ * A recreation of the Google I/O 2022 logo intro: the "I/22" glyphs pop in, coloured
+ * circles burst out to fill the screen, a green earth "O" grows and rolls away and the
+ * scene resolves into the "#Google I/O" lockup.
+ *
+ * The animation plays once when the composable enters composition (re-enter the page
+ * to replay it).
+ *
+ * Techniques: state-driven `animateFloatAsState` / `animateDpAsState` with staggered
+ * `delayMillis` (all flipped by a single `start` flag in a [LaunchedEffect]), plus
+ * [Animatable]s sequenced inside a coroutine (sequential `animateTo` calls followed by
+ * parallel child `launch`es), `Modifier.scale`/`offset`/`graphicsLayer`/`zIndex`, and
+ * text drawn on a [Canvas] via a multiplatform `expect fun Canvas.drawText`.
+ */
 @Composable
 fun GoogleIO() {
     Box(
@@ -40,15 +53,12 @@ fun GoogleIO() {
             .fillMaxSize()
             .background(ioBGColor)
     ) {
-
-
         IO22()
-
     }
 }
 
 @Composable
-fun BoxScope.IO22() {
+private fun BoxScope.IO22() {
     var start by remember {
         mutableStateOf(false)
     }
@@ -62,7 +72,6 @@ fun BoxScope.IO22() {
         tween(1000, delayMillis = 3500)
     )
 
-
     val iHeight = remember {
         Animatable(0f)
     }
@@ -74,7 +83,6 @@ fun BoxScope.IO22() {
     val circleEndScale = remember {
         Animatable(0f)
     }
-
 
     val scaleEarth = remember {
         Animatable(0f)
@@ -104,19 +112,18 @@ fun BoxScope.IO22() {
         tween(2000, delayMillis = 0)
     )
 
-
     val showGoogleIO = remember {
         Animatable(0f)
     }
 
-
-
-
     LaunchedEffect(key1 = Unit, block = {
+        // Flipping `start` kicks off every animate*AsState above; their delayMillis stagger them.
         start = true
         launch {
+            // Earth: grow in two steps (sequential, since animateTo suspends until done)...
             scaleEarth.animateTo(3.5f, tween(1000, delayMillis = 150))
             scaleEarth.animateTo(5.0f, tween(1000, delayMillis = 500))
+            // ...then run the exit (earth rolls right and shrinks) and the I/O reveal in parallel.
             launch {
                 earthX.animateTo(300f, tween(1000, delayMillis = 500))
             }
@@ -136,9 +143,9 @@ fun BoxScope.IO22() {
                 iHeight.animateTo(4f, tween(2000, delayMillis = 500))
             }
         }
-
     })
 
+    // Background bursts: circles scale up to cover the screen one after another.
     ColoredCircle(colorYellow, 1000)
     ColoredCircle(colorOrange, 1500)
 
@@ -155,7 +162,6 @@ fun BoxScope.IO22() {
     )
 
     // /
-
     Box(
         modifier = Modifier
             .align(Alignment.Center)
@@ -169,12 +175,13 @@ fun BoxScope.IO22() {
     )
 
     // 22
-
+    // Font size in px for the canvas-drawn text.
     val size = LocalDensity.current.run { 80.sp.toPx() }
 
     Two(transTwoFirst, scaleFirstFrame, size)
     Two(transTwoSecond, scaleFirstFrame, size)
 
+    // A background-coloured circle wipes the "I/22" scene away before the I/O lockup.
     ColoredCircle(color = ioBGColor, delay = 2000)
 
     HashGoogle(googleIoScale, size.times(0.9f), showGoogleIO.value)
@@ -192,17 +199,16 @@ fun BoxScope.IO22() {
             .background(color = colorGreen, shape = CircleShape)
             .border(1.dp, color = black, shape = CircleShape)
     )
-
 }
 
 @Composable
-fun BoxScope.IOGoogle(
+private fun BoxScope.IOGoogle(
     googleIoScale: Float,
     iHeight: Float,
     offsetCircle: Dp,
     circleEndScale: Float
 ) {
-    // I
+    // I: a square that stretches vertically into a bar via graphicsLayer scaleY.
     Box(
         modifier = Modifier
             .graphicsLayer(scaleY = iHeight)
@@ -210,10 +216,10 @@ fun BoxScope.IOGoogle(
             .offset(200.dp)
             .width(36.dp)
             .height(36.dp)
-            .background(Color(82, 146, 247), shape = RectangleShape)
+            .background(colorBlue, shape = RectangleShape)
     )
 
-    // 0
+    // O
     Box(
         modifier = Modifier
             .align(Alignment.Center)
@@ -221,14 +227,14 @@ fun BoxScope.IOGoogle(
             .height(72.dp)
             .width(72.dp)
             .scale(circleEndScale)
-            .background(Color(82, 146, 247), shape = CircleShape)
+            .background(colorBlue, shape = CircleShape)
     )
 }
 
 @Composable
-fun BoxScope.HashGoogle(scale: Float, size: Float, showGoogleIO: Float) {
+private fun BoxScope.HashGoogle(scale: Float, size: Float, showGoogleIO: Float) {
     Canvas(
-        modifier = Modifier.Companion
+        modifier = Modifier
             .align(Alignment.CenterStart)
             .alpha(showGoogleIO)
             .scale(scale),
@@ -245,35 +251,40 @@ fun BoxScope.HashGoogle(scale: Float, size: Float, showGoogleIO: Float) {
 
 @Composable
 private fun BoxScope.Two(
-    transTwoSecond: Dp,
+    translationX: Dp,
     scale: Float,
     size: Float
 ) {
     Canvas(
-        modifier = Modifier.Companion
+        modifier = Modifier
             .align(Alignment.Center)
-            .offset(transTwoSecond, y = 10.dp)
+            .offset(translationX, y = 10.dp)
             .scale(scale),
         onDraw = {
             drawIntoCanvas {
+                // Outlined "2": a black stroke pass followed by an orange fill pass.
                 it.drawText("2", 0f, size.div(4), Paint().asFrameworkPaint().apply {
                     isAntiAlias = true
                     color = Color.Black.toArgb()
                     strokeWidth = 6f
                     strokeMiter = 10f
-                }, size,style = PaintMode.STROKE,strokeJoin = PaintStrokeJoin.ROUND)
+                }, size, style = PaintMode.STROKE, strokeJoin = PaintStrokeJoin.ROUND)
 
                 it.drawText("2", 0f, size.div(4), Paint().asFrameworkPaint().apply {
                     isAntiAlias = true
-                    color = Color(0xffec7753).toArgb()
+                    color = colorOrange.toArgb()
                 }, size, PaintMode.FILL, null)
             }
         }
     )
 }
 
+/**
+ * A circle that scales from 0 to 25x after [delay] ms, over [delay] / 2 ms, so that
+ * later circles also expand proportionally slower.
+ */
 @Composable
-fun BoxScope.ColoredCircle(color: Color, delay: Int) {
+private fun BoxScope.ColoredCircle(color: Color, delay: Int) {
     var start by remember {
         mutableStateOf(false)
     }
@@ -293,5 +304,4 @@ fun BoxScope.ColoredCircle(color: Color, delay: Int) {
     LaunchedEffect(key1 = Unit, block = {
         start = true
     })
-
 }

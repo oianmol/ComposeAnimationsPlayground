@@ -25,37 +25,56 @@ val loaderPinkish = Color(206, 54, 92)
 val loaderBluish = Color(100, 193, 234)
 val loaderGreen = Color(91, 178, 128)
 val slackWhite = Color(255, 255, 255)
+private val slackAubergine = Color(0xff411540)
 
+/** How long the expanded logo + wordmark stays on screen before collapsing. */
+private const val SLACK_HOLD_EXPANDED_MS = 700L
+
+/** How long the collapsed logo stays on screen before expanding again. */
+private const val SLACK_HOLD_COLLAPSED_MS = 800L
+
+/**
+ * Slack loader: the four-colour hashtag logo spins a full turn while sliding left, each arm
+ * stretches from a dot into a pill and "drops" a rounded petal, and the "slack" wordmark fades
+ * in letter by letter. Then everything reverses, forever.
+ *
+ * Techniques:
+ * - A single boolean state toggled from an infinite [LaunchedEffect] loop drives everything.
+ * - [animateFloatAsState] / [animateDpAsState] for rotation, offset, pill width and alpha.
+ * - [keyframes] with per-arm `delayMillis` for the overshooting (1.3x) petal scale.
+ * - Staggered `tween(delayMillis = ...)` for the letter-by-letter text reveal.
+ */
 @Composable
 fun SlackAnimation() {
+  var isStartAnimation by remember {
+    mutableStateOf(false)
+  }
+
+  // Rotates from 360 to 0 degrees (one full turn) while moving left, and back.
+  val animatedRotateLogo by animateFloatAsState(
+    targetValue = if (isStartAnimation) 0f else 360f,
+    tween(durationMillis = SlackAnimSpec.ANIM_DURATION)
+  )
+
+  val animatedMoveLogo by animateDpAsState(
+    targetValue = if (isStartAnimation) (-120).dp else 0.dp,
+    tween(SlackAnimSpec.ANIM_DURATION)
+  )
+
+  // Loops forever; cancelled automatically when SlackAnimation leaves the composition.
+  LaunchedEffect(Unit) {
+    while (true) {
+      isStartAnimation = true
+      delay(SlackAnimSpec.ANIM_DURATION + SLACK_HOLD_EXPANDED_MS)
+      isStartAnimation = false
+      delay(SlackAnimSpec.ANIM_DURATION + SLACK_HOLD_COLLAPSED_MS)
+    }
+  }
+
   Box(
     modifier = Modifier
-      .fillMaxSize().background(Color(0xff411540))
+      .fillMaxSize().background(slackAubergine)
   ) {
-
-    var isStartAnimation by remember {
-      mutableStateOf(false)
-    }
-
-    val animatedRotateLogo by animateFloatAsState(
-      targetValue = if (isStartAnimation) 0f else 360f,
-      tween(durationMillis = SlackAnimSpec.ANIM_DURATION)
-    )
-
-    val animatedMoveLogo by animateDpAsState(
-      targetValue = if (isStartAnimation) (-120).dp else 0.dp,
-      tween(SlackAnimSpec.ANIM_DURATION)
-    )
-
-    LaunchedEffect(key1 = true, block = {
-      while (true){
-        isStartAnimation = true
-        delay(SlackAnimSpec.ANIM_DURATION.toLong().plus(700))
-        isStartAnimation = false
-        delay(SlackAnimSpec.ANIM_DURATION.toLong().plus(800))
-      }
-    })
-
 
     SKTextLoader(Modifier.align(Alignment.Center), isStartAnimation)
 
@@ -94,31 +113,39 @@ private fun SKFourColorLoader(
 }
 
 
+/**
+ * One arm of the Slack logo: a rounded pill ([rectBlockWidth] x [rectBlockHeight] when
+ * expanded, a circle when collapsed) plus a "droplet" petal of [dropSize].
+ */
 data class CircularRectBlockData(
   val rectBlockWidth: Dp = 32.dp,
   val rectBlockHeight: Dp = 8.dp,
   val roundedCornerPercentage: Int = 30,
   val color: Color,
+  /** Rotation of the pill in degrees. */
   val rotation: Int,
-  var offsetX: Dp = 0.dp,
-  var offsetY: Dp = 0.dp,
-  var dropX: Dp = 0.dp,
-  var dropY: Dp = 0.dp,
+  val offsetX: Dp = 0.dp,
+  val offsetY: Dp = 0.dp,
+  val dropX: Dp = 0.dp,
+  val dropY: Dp = 0.dp,
+  /** Rotation of the droplet in degrees (an extra 180 is added when drawing). */
   val dropRotation: Int,
   val dropSize: Dp = 16.dp,
+  /** Start delay of this arm's droplet scale animation, staggering the four arms. */
   val dropScaleDelay: Int
 )
 
 
 @Composable
-fun CircularRectBlock(block: CircularRectBlockData, isMoveLeft: Boolean) {
+private fun CircularRectBlock(block: CircularRectBlockData, isExpanded: Boolean) {
   val dropScale by animateFloatAsState(
-    targetValue = if (isMoveLeft) 1f else 0f,
-    SlackAnimSpec.dropSizeKeyFrames(block.dropScaleDelay, isMoveLeft)
+    targetValue = if (isExpanded) 1f else 0f,
+    SlackAnimSpec.dropSizeKeyFrames(block.dropScaleDelay, isExpanded)
   )
 
+  // Collapsed width == height, so the pill becomes a circle.
   val animatedWidth by animateDpAsState(
-    targetValue = if (isMoveLeft) block.rectBlockWidth else block.rectBlockHeight,
+    targetValue = if (isExpanded) block.rectBlockWidth else block.rectBlockHeight,
     tween(durationMillis = SlackAnimSpec.ANIM_DURATION.times(2))
   )
 
@@ -136,21 +163,22 @@ private fun Block(
   Box(
     modifier = Modifier
       .offset(block.offsetX, block.offsetY)
-      .rotate(block.dropRotation.toFloat())
-      .width(animatedWidth) // change this to animatedWidth later
+      .rotate(block.rotation.toFloat())
+      .width(animatedWidth)
       .height(block.rectBlockHeight)
       .background(block.color, RoundedCornerShape(block.roundedCornerPercentage))
   )
 }
 
 @Composable
-fun Droplet(block: CircularRectBlockData, dropSize: Float) {
+private fun Droplet(block: CircularRectBlockData, scale: Float) {
+  // A square with three rounded corners and one sharp corner looks like a petal/droplet.
   Box(
     Modifier
       .offset(block.dropX, block.dropY)
       .rotate(block.dropRotation.plus(180f))
       .size(block.dropSize)
-      .scale(dropSize)
+      .scale(scale)
       .background(
         block.color,
         RoundedCornerShape(
@@ -167,6 +195,7 @@ private fun SKTextLoader(modifier: Modifier, isStartAnimation: Boolean) {
   Box(
     modifier = modifier.offset(x = 40.dp)
   ) {
+    // Delays decrease left to right, so on a fade-in the letters appear from "k" back to "s".
     Row {
       AnimatedLetter("s", isStartAnimation, delay = SlackAnimSpec.ANIM_DURATION.times(0.6).toInt())
       AnimatedLetter("l", isStartAnimation, delay = SlackAnimSpec.ANIM_DURATION.times(0.3).toInt())
@@ -199,8 +228,9 @@ private fun slackTextStyle() = Typography.h2.copy(
 object SlackAnimSpec {
   const val ANIM_DURATION = 1500
 
-  fun dropSizeKeyFrames(scaleDelay: Int, isMoveLeft: Boolean): AnimationSpec<Float> {
-    if (isMoveLeft) {
+  /** Droplet scale with a 1.3x overshoot at the midpoint; grows when expanding, shrinks otherwise. */
+  fun dropSizeKeyFrames(scaleDelay: Int, isExpanding: Boolean): AnimationSpec<Float> {
+    if (isExpanding) {
       return keyframes {
         durationMillis = ANIM_DURATION
         delayMillis = scaleDelay
@@ -219,7 +249,8 @@ object SlackAnimSpec {
     }
   }
 
-  val blocks = mutableListOf<CircularRectBlockData>().apply {
+  /** The four arms of the logo, one per brand colour. */
+  val blocks: List<CircularRectBlockData> = mutableListOf<CircularRectBlockData>().apply {
 
     add(
       CircularRectBlockData(

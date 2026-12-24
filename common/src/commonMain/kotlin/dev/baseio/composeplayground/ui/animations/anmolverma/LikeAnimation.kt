@@ -22,8 +22,20 @@ import dev.baseio.composeplayground.ui.animations.anmolverma.pulltorefresh.yello
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * A "like" button micro-interaction: tapping the thumb squashes and tilts it, then it springs
+ * back while turning green, a ring expands and fades, and eight orbs burst outward radially.
+ *
+ * Techniques:
+ * - Several [Animatable]s choreographed from coroutines ([launch] + [delay]) to sequence and
+ *   overlap the squash, ring, color change and burst phases.
+ * - Radial particle layout by rotating each orb's [Canvas] (45 degrees apart) and offsetting it
+ *   along its rotated Y axis.
+ *
+ * Tap the thumb to play; "Reset Animation!" snaps everything back to the initial state.
+ */
 @Composable
-fun LikeAnimation(modifier: Modifier) {
+fun LikeAnimation(modifier: Modifier = Modifier) {
 
   val ringScale = remember {
     Animatable(0f)
@@ -47,7 +59,7 @@ fun LikeAnimation(modifier: Modifier) {
     Animatable(0f)
   }
 
-  val color = remember {
+  var thumbColor by remember {
     mutableStateOf(Color.Gray)
   }
 
@@ -67,10 +79,8 @@ fun LikeAnimation(modifier: Modifier) {
           imageRotation.snapTo(0f)
           orbOffset.snapTo(0f)
           orbScale.snapTo(0f)
-          color.value = Color.Gray
+          thumbColor = Color.Gray
         }
-
-
       }) {
         Text(text = "Reset Animation!")
       }
@@ -78,6 +88,7 @@ fun LikeAnimation(modifier: Modifier) {
       Column(
         Modifier
           .clickable {
+            // Phase 1 (0-300ms): reset ring/orbs and squash + tilt the thumb.
             coroutineScope.launch {
               orbOffset.animateTo(0f)
               ringOpacity.animateTo(1f)
@@ -86,12 +97,14 @@ fun LikeAnimation(modifier: Modifier) {
               imageRotation.animateTo(-30f, tween(300, easing = LinearEasing))
             }
 
+            // Phase 2 (from 300ms): burst the orbs outwards, turn green and spring the thumb back
+            // while the ring expands and fades out.
             coroutineScope.launch {
-              delay(300)
+              delay(ORB_BURST_DELAY_MS)
               coroutineScope.launch {
-                orbOffset.animateTo(orbOffset.value.minus(50f), tween(600))
+                orbOffset.animateTo(orbOffset.value.minus(ORB_BURST_DISTANCE_PX), tween(600))
               }
-              color.value = green
+              thumbColor = green
               coroutineScope.launch {
                 orbScale.animateTo(1f)
                 ringScale.animateTo(1f)
@@ -101,8 +114,9 @@ fun LikeAnimation(modifier: Modifier) {
               }
             }
 
+            // Phase 3 (from 600ms): shrink the orbs away.
             coroutineScope.launch {
-              delay(600)
+              delay(ORB_HIDE_DELAY_MS)
               orbScale.animateTo(0f, tween(300))
             }
           }
@@ -112,10 +126,8 @@ fun LikeAnimation(modifier: Modifier) {
         val offsetEven = with(LocalDensity.current) {
           orbOffset.value.toDp()
         }
-        val offsetOdd = with(LocalDensity.current) {
-          orbOffset.value.toDp()
-            .div(1.2.dp)
-        }
+        // Odd (small) orbs travel a bit less than the even (large) ones.
+        val offsetOdd = offsetEven / 1.2f
 
         Box {
           for (item in 0 until 8) {
@@ -123,7 +135,7 @@ fun LikeAnimation(modifier: Modifier) {
               modifier = Modifier
                 .align(Alignment.Center)
                 .rotate(item.times(45f))
-                .offset(x = 0.dp, y = (if (item % 2 == 0) offsetEven else offsetOdd.dp))
+                .offset(x = 0.dp, y = (if (item % 2 == 0) offsetEven else offsetOdd))
                 .scale(orbScale.value),
               onDraw = {
                 drawCircle(
@@ -133,7 +145,6 @@ fun LikeAnimation(modifier: Modifier) {
                 )
               })
           }
-
 
           Canvas(modifier = Modifier
             .size(100.dp)
@@ -148,7 +159,7 @@ fun LikeAnimation(modifier: Modifier) {
           Icon(
             painter = PainterRes.ic_thumb(),
             contentDescription = null,
-            tint = color.value, modifier = Modifier
+            tint = thumbColor, modifier = Modifier
               .align(Alignment.Center)
               .size(50.dp)
               .scale(imageScale.value)
@@ -167,3 +178,9 @@ fun LikeAnimation(modifier: Modifier) {
     }
   }
 }
+
+private const val ORB_BURST_DELAY_MS = 300L
+private const val ORB_HIDE_DELAY_MS = 600L
+
+/** How far (in px) the orbs travel from the center during the burst. */
+private const val ORB_BURST_DISTANCE_PX = 50f

@@ -9,6 +9,7 @@ import org.jetbrains.skia.Font
 import org.jetbrains.skia.TextLine
 import org.jetbrains.skia.Typeface
 
+/** Skia implementation: shapes the text into a [TextLine] using the default typeface. */
 actual fun Canvas.drawText(
     it: String,
     x: Float,

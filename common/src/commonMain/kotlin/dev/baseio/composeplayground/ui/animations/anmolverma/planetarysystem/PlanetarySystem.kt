@@ -8,7 +8,6 @@ import androidx.compose.material.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -17,10 +16,20 @@ import androidx.compose.ui.unit.dp
 import dev.baseio.common.LocalWindow
 import dev.baseio.composeplayground.contributors.AnmolVerma
 import dev.baseio.composeplayground.ui.animations.anmolverma.pulltorefresh.NightSky
-import kotlinx.coroutines.launch
 
+/**
+ * A stylised solar system: a sun with nine planets on circular orbits (some clockwise, some
+ * counter-clockwise), each with a tiny moon circling it, over a rotating, twinkling star field.
+ *
+ * Techniques:
+ * - A plain-Kotlin simulation ([SolarSystem] / [Planet] / [Moon]) advanced once per frame and
+ *   rendered with a single [Canvas] using `drawCircle` (orbits as strokes, bodies as fills).
+ * - [rememberInfiniteTransition] used purely as a frame clock: its value is read inside the
+ *   draw lambda, which invalidates the draw phase every frame without recomposing.
+ * - [NightSky] particle background (see the pull-to-refresh package).
+ */
 @Composable
-fun PlanetarySystem(modifier: Modifier) {
+fun PlanetarySystem(modifier: Modifier = Modifier) {
 
   val height = with(LocalDensity.current) {
     LocalWindow.current.screenHeightDp.toPx()
@@ -33,8 +42,9 @@ fun PlanetarySystem(modifier: Modifier) {
     )
   }
 
+  // The animated value itself is irrelevant; it only exists to tick once per frame.
   val infiniteTransition = rememberInfiniteTransition()
-  val angleRotation by infiniteTransition.animateFloat(
+  val frameTick by infiniteTransition.animateFloat(
     initialValue = 20f,
     targetValue = 45f,
     animationSpec = infiniteRepeatable(
@@ -42,11 +52,10 @@ fun PlanetarySystem(modifier: Modifier) {
     )
   )
 
-  val solarSystem by remember {
-    mutableStateOf(SolarSystem(centerOffset))
+  // Keyed on the centre so planets and orbit rings stay aligned if the window is resized.
+  val solarSystem = remember(centerOffset) {
+    SolarSystem(centerOffset)
   }
-
-  val coroutineScope = rememberCoroutineScope()
 
   Surface(
     modifier
@@ -56,13 +65,13 @@ fun PlanetarySystem(modifier: Modifier) {
 
       Box {
         NightSky(height, particleCount = 2500)
-        angleRotation// hack to get the canvas called again!
         Canvas(modifier = Modifier
           .fillMaxSize(), onDraw = {
+          // Reading the frame clock here makes the canvas redraw on every animation frame.
+          frameTick
           solarSystem.planets.forEach {
-            coroutineScope.launch {
-              it.update()
-            }
+            // Positions advance per drawn frame (not per elapsed time).
+            it.update()
             // axis
             drawCircle(
               color = Color.Gray,
@@ -85,28 +94,11 @@ fun PlanetarySystem(modifier: Modifier) {
               radius = 2f
             )
           }
-
-
         })
         CreatorBlock()
       }
     }
   }
-}
-
-@Composable
-private fun PlanetBox(planetRadius: Float, planetX: Float, planetY: Float, color: Color) {
-
-  Canvas(modifier = Modifier
-    .fillMaxSize()
-    .blur(2.dp), onDraw = {
-    val offset = Offset(planetX, planetY)
-    drawCircle(
-      color = color,
-      radius = planetRadius,
-      center = offset
-    )
-  })
 }
 
 @Composable

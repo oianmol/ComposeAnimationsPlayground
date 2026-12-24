@@ -6,6 +6,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+/** Gap, in px, between a planet's surface and its moon's orbit. */
+private const val MOON_ORBIT_GAP = 5f
+
+/**
+ * A body on a circular orbit around ([startX], [startY]).
+ *
+ * @param velocity angular speed in radians per frame; `0` keeps the body fixed (the sun).
+ * @param orbitRadius distance from the orbit centre, in px.
+ * @param isForward `true` for clockwise (screen coordinates, y down), `false` for counter-clockwise.
+ */
 class Planet(
   var x: Float,
   var y: Float,
@@ -16,14 +26,15 @@ class Planet(
   val isForward: Boolean = true
 ) {
   var radian: Float = 0f
-  var moon = Moon()
-  var startX = x
-  var startY = y
+  val moon = Moon()
+  val startX = x
+  val startY = y
 
   init {
     moon.prepare(this)
   }
 
+  /** Advances the planet (and its moon) by one frame along its orbit. */
   fun update() {
     if (this.velocity > 0) {
       this.updateMoon()
@@ -35,9 +46,9 @@ class Planet(
           this.radian -= this.velocity
         }
       }
+      // Polar to cartesian: point on a circle of radius orbitRadius around the start position.
       this.x = (this.startX + cos(this.radian.toDouble()) * this.orbitRadius).toFloat()
       this.y = (this.startY + sin(this.radian.toDouble()) * this.orbitRadius).toFloat()
-
     }
   }
 }
@@ -45,12 +56,15 @@ class Planet(
 private fun Planet.updateMoon() {
   moon.radian += moon.velocity
   moon.x =
-    (this.x + cos(moon.radian.toDouble()) * (this.radius + 5)).toFloat()
+    (this.x + cos(moon.radian.toDouble()) * (this.radius + MOON_ORBIT_GAP)).toFloat()
   moon.y =
-    (this.y + sin(moon.radian.toDouble()) * (this.radius + 5)).toFloat()
-
+    (this.y + sin(moon.radian.toDouble()) * (this.radius + MOON_ORBIT_GAP)).toFloat()
 }
 
+/**
+ * The sun plus nine planets, all orbiting [centerOffset]. Sizes and orbit radii are in px and are
+ * stylised, not to scale.
+ */
 class SolarSystem(private val centerOffset: Offset) {
   val planets by lazy {
     val planets = mutableListOf<Planet>()
@@ -63,7 +77,7 @@ class SolarSystem(private val centerOffset: Offset) {
         orbitRadius = 0f,
         color = Color(0xfff9d71c), isForward = true
       )
-    ); // sun
+    ) // sun
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -72,9 +86,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color.Gray,
         velocity = 20f,
         orbitRadius = 65f,
-        false
+        isForward = false
       )
-    ); // mercury
+    ) // mercury
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -83,9 +97,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color(0xffFFA500),
         velocity = 10f,
         orbitRadius = 90f,
-        true
+        isForward = true
       )
-    ); // venus
+    ) // venus
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -94,9 +108,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color.Blue,
         velocity = 5f,
         orbitRadius = 125f,
-        false
+        isForward = false
       )
-    ); // earth
+    ) // earth
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -105,9 +119,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color.Red,
         velocity = 7f,
         orbitRadius = 175f,
-        true
+        isForward = true
       )
-    ); // mars
+    ) // mars
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -116,9 +130,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color(0xffFFA500),
         velocity = 5f,
         orbitRadius = 225f,
-        true
+        isForward = true
       )
-    ); // jupiter
+    ) // jupiter
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -127,9 +141,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color(0xfff9d71c),
         velocity = 4f,
         orbitRadius = 275f,
-        true
+        isForward = true
       )
-    ); // saturn
+    ) // saturn
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -138,9 +152,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color.Blue,
         velocity = 10f,
         orbitRadius = 325f,
-        true
+        isForward = true
       )
-    ); // uranus
+    ) // uranus
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -149,9 +163,9 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color(0xff800080),
         velocity = 15f,
         orbitRadius = 375f,
-        true
+        isForward = true
       )
-    ); // neptune
+    ) // neptune
     planets.add(
       getPlanetForOptions(
         centerOffset.x,
@@ -160,12 +174,11 @@ class SolarSystem(private val centerOffset: Offset) {
         color = Color.Gray,
         velocity = 10f,
         orbitRadius = 450f,
-        false
+        isForward = false
       )
     ) // pluto
     planets
   }
-
 
   private fun getPlanetForOptions(
     centerX: Float,
@@ -181,12 +194,13 @@ class SolarSystem(private val centerOffset: Offset) {
       centerY,
       radius,
       color,
-      velocity / 1000,
+      velocity / 1000, // the table above uses milli-radians per frame
       orbitRadius, isForward = isForward
     )
   }
 }
 
+/** A small satellite that circles its [Planet] at a random angular speed. */
 class Moon {
   var x: Float = 0f
   var y: Float = 0f
@@ -197,8 +211,8 @@ class Moon {
     this.x = planet.x + planet.orbitRadius + planet.radius
     this.y = planet.y
     this.radian = 0f
+    // Random speed in roughly [0.0033, 0.0367] radians per frame.
     this.velocity = (Random.nextFloat() + 0.1).div(30).toFloat()
   }
-
 }
 

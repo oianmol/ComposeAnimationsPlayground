@@ -12,6 +12,15 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+/**
+ * Three circles that repeatedly shrink from full size to nothing while fading in.
+ *
+ * Techniques: one [rememberInfiniteTransition] per circle animating two values (scale and
+ * alpha) with the same restarting tween, applied via the [scale] and [alpha] modifiers.
+ *
+ * @param size circle diameter in dp.
+ * @param speed base timing in seconds; one pulse takes `speed * 4` seconds.
+ */
 @Composable
 fun LoadingPulse(color: Color = Color.Black, size: Int = 50, speed: Double = 0.5) {
     val timing = speed * 4
@@ -31,6 +40,10 @@ fun LoadingPulse(color: Color = Color.Black, size: Int = 50, speed: Double = 0.5
 
 @Composable
 private fun CirclePulse(size: Int, color: Color, timing: Double, index: Int) {
+    val durationMillis = timing.times(1000).toInt()
+    // Each circle starts a third of a cycle after the previous one. StartOffset applies only to
+    // the first iteration, so the circles stay evenly staggered forever.
+    val startOffset = StartOffset(index * durationMillis / 3)
 
     val infiniteTransition = rememberInfiniteTransition()
     val scale by infiniteTransition.animateFloat(
@@ -38,11 +51,11 @@ private fun CirclePulse(size: Int, color: Color, timing: Double, index: Int) {
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = timing.times(1000).toInt(),
-                delayMillis = (index * timing / 3).toInt(),
+                durationMillis = durationMillis,
                 easing = LinearOutSlowInEasing
             ),
-            repeatMode = RepeatMode.Restart
+            repeatMode = RepeatMode.Restart,
+            initialStartOffset = startOffset
         )
     )
     val opacity by infiniteTransition.animateFloat(
@@ -50,14 +63,13 @@ private fun CirclePulse(size: Int, color: Color, timing: Double, index: Int) {
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = timing.times(1000).toInt(),
-                delayMillis = (index * timing / 3).toInt(),
+                durationMillis = durationMillis,
                 easing = LinearOutSlowInEasing
             ),
-            repeatMode = RepeatMode.Restart
+            repeatMode = RepeatMode.Restart,
+            initialStartOffset = startOffset
         )
     )
-
 
     Box(
         modifier = Modifier
