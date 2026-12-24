@@ -29,10 +29,9 @@ import dev.baseio.composeplayground.ui.animations.GithubAvatar
 import dev.baseio.composeplayground.ui.theme.Typography
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.absoluteValue
 
-/** Sheet height (dp) and its extra growth (dp) while a page is fully settled. */
+/** Sheet height (dp) while a page is at rest, and how much it dips (dp) mid-swipe. */
 private const val SheetBaseHeightDp = 400
 private const val SheetHeightDeltaDp = 60
 
@@ -44,7 +43,7 @@ private const val SheetHeightDeltaDp = 60
  * scroll offset, so the chrome morphs continuously with the gesture.
  *
  * Techniques: rememberInfiniteTransition (floating avatar), pager-offset-driven animation
- * via `calculateCurrentOffsetForPage`, programmatic `animateScrollToPage`/`scrollToPage`,
+ * via `PagerState.currentPageOffset`, programmatic `animateScrollToPage`/`scrollToPage`,
  * and expanding a bottom sheet from a [LaunchedEffect] on first composition.
  *
  * Interaction: swipe the sheet's pager, or tap "Get Started" / the back arrow.
@@ -77,22 +76,18 @@ fun RandomFlutterCopy() {
     })
     val pagerState = rememberPagerState()
 
-    var height by remember {
-        mutableStateOf((SheetBaseHeightDp + pagerState.currentPage * SheetHeightDeltaDp).toFloat())
+    // How "settled" the pager is: 1 when a page is at rest, 0.5 halfway through a swipe.
+    // Everything below is derived from it, so the chrome morphs in step with the gesture.
+    // (Previously every composed page wrote these values from its own offset; mid-swipe the
+    // two visible pages wrote opposite values and the last writer won, which made them jitter.)
+    val settled by remember {
+        derivedStateOf { 1f - pagerState.currentPageOffset.absoluteValue }
     }
-
-    var buttonBottomOffset by remember {
-        mutableStateOf(50f)
-    }
-
-    var getStartedWidth by remember {
-        mutableStateOf(50f)
-    }
-
+    val height = SheetBaseHeightDp - (1 - settled) * SheetHeightDeltaDp
+    val buttonBottomOffset = 32 + settled * 48
+    val getStartedWidth = 120 + settled * 12
     // Alpha of the "Sign in" hint: 1 when a page is settled, fading out mid-swipe.
-    var signInAlpha by remember {
-        mutableStateOf(0f)
-    }
+    val signInAlpha = settled
 
     BottomSheetScaffold(
         sheetContent = {
@@ -103,22 +98,6 @@ fun RandomFlutterCopy() {
                         .height(height.dp),
                     count = 2, state = pagerState,
                 ) { page ->
-                    // calculateCurrentOffsetForPage(page) is 0 when this page is settled and
-                    // grows towards ±1 as it scrolls away, so (1 - |offset|) is a 0..1
-                    // "how settled is this page" fraction used to interpolate the chrome.
-                    // NOTE: `400 + 1 - |offset| * 60` is kept as-is to preserve the current look,
-                    // although `400 + (1 - |offset|) * 60` was probably intended.
-                    LaunchedEffect(pagerState.currentPageOffset) {
-                        buttonBottomOffset =
-                            32 + (1 - calculateCurrentOffsetForPage(page).absoluteValue).times(48)
-                        height = ((SheetBaseHeightDp + 1 - abs(
-                            calculateCurrentOffsetForPage(page)
-                        ) * SheetHeightDeltaDp))
-                        getStartedWidth =
-                            120 + (1 - calculateCurrentOffsetForPage(page).absoluteValue) * 12
-                        signInAlpha = 1 - abs(calculateCurrentOffsetForPage(page))
-                    }
-
                     when (page) {
                         0 -> {
                             IntroPage(

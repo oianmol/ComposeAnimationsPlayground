@@ -84,8 +84,9 @@ fun PullToRefreshOne() {
     Animatable(airplaneYPixels)
   }
 
+  // Starts at 0: the header is hidden, and the lines grow as it is pulled down.
   val dividerHeight = remember {
-    Animatable(heightOfRefreshView * 0.8f)
+    Animatable(0f)
   }
   val airplaneVerticalOffset = with(LocalDensity.current) {
     4.dp.toPx()
@@ -172,9 +173,10 @@ private fun onRefreshViewTranslated(
     airplaneOffsetY.animateTo(max(newAirplaneY, heightOfRefreshView / 2))
   }
   coroutineScope.launch {
-    // NOTE: refreshViewOffset is <= 0, so this target is never positive and the yellow lines
-    // collapse to zero height (size modifiers clamp negatives) after the first drag.
-    dividerHeight.animateTo(refreshViewOffset * 0.8f)
+    // refreshViewOffset runs from -heightOfRefreshView (hidden) to 0 (fully pulled), so
+    // `heightOfRefreshView + refreshViewOffset` is how far the header has been pulled. The yellow
+    // lines grow with the pull, up to 80% of the header's height.
+    dividerHeight.animateTo((heightOfRefreshView + refreshViewOffset) * DIVIDER_HEIGHT_FRACTION)
   }
 }
 
@@ -310,6 +312,9 @@ const val RESISTANCE_SCROLL = 0.3f
 
 /** Release threshold: refresh if the header offset is past `-height / REFRESH_THRESHOLD_DIVISOR`. */
 private const val REFRESH_THRESHOLD_DIVISOR = 1.6f
+
+/** Fully pulled, the yellow divider lines reach this fraction of the header height. */
+private const val DIVIDER_HEIGHT_FRACTION = 0.8f
 
 val yellow = Color(0xffefa92f)
 val green = Color(0xff079c6d)
