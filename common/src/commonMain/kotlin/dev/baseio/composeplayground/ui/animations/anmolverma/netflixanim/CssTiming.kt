@@ -6,6 +6,9 @@ import androidx.compose.animation.core.Easing
 /** CSS `ease`, the default `animation-timing-function`. */
 internal val CssEase: Easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
+/** CSS `ease-in-out`. */
+internal val CssEaseInOut: Easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+
 /** CSS `ease-in`. */
 internal val CssEaseIn: Easing = CubicBezierEasing(0.42f, 0f, 1f, 1f)
 

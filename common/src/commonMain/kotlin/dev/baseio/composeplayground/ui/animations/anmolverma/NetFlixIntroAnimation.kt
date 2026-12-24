@@ -42,6 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.baseio.composeplayground.contributors.AnmolVerma
 import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.CssEaseIn
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.CssEaseInOut
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.NetflixWordmark
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.WORD_CENTER
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.WORD_WIDTH
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.drawWordCurve
 import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.EffectBrush
 import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.EffectLumieres
 import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.NetflixRed
@@ -56,8 +61,27 @@ private const val ZOOM_END_SCALE = 15f
 /** helper-3's shadow where it meets the diagonal's edge. */
 private val Shadow = Color(0f, 0f, 0f, 0.1f)
 
-/** By this time every animation has finished (the last lamp twin ends at ~7.35s). */
-private const val TIMELINE_END_MS = 7400f
+/** Each letter of the wordmark starts writing this long after the previous one. */
+private const val LETTER_STAGGER_MS = 140
+
+/** Time to write one stroke of a letter. */
+private const val STROKE_MS = 200
+
+/** The letters slide into the N while the camera moves onto it. */
+private const val MERGE_START_MS = 1700
+private const val MERGE_MS = 1000
+
+/** The CSS intro starts once the wordmark has merged into the N. */
+private const val INTRO_START_MS = MERGE_START_MS + MERGE_MS
+
+/** Length of the CSS intro: the last lamp twin ends at ~7.35s. */
+private const val INTRO_MS = 7400
+
+/** Wordmark, merge, then the CSS intro. */
+private const val TIMELINE_END_MS = (INTRO_START_MS + INTRO_MS).toFloat()
+
+/** The wordmark never gets bigger than half the N's final size. */
+private const val MAX_WORD_SCALE = 0.5f
 
 /** One step of the frame buttons: a 60fps frame. */
 private const val FRAME_MS = 1000f / 60f
@@ -66,10 +90,16 @@ private const val FRAME_MS = 1000f / 60f
 private val SPEEDS = listOf(1f, 0.5f, 0.25f)
 
 /**
- * Netflix "N" intro, ported from Claudio Bonfati's pure-CSS version, with playback controls
- * (play/pause, seek, frame step, speed) for inspecting it frame by frame.
+ * Netflix intro: the "NETFLIX" wordmark is written stroke by stroke, then its letters slide
+ * into the N and fade while the camera moves onto the N. After that, Claudio Bonfati's
+ * pure-CSS N intro plays. Playback controls (play/pause, seek, frame step, speed) let you
+ * inspect it frame by frame.
  *
- * Every part follows the original stylesheet's selectors and keyframes:
+ * The wordmark ([NetflixWordmark]) writes each letter's strokes in turn, as the Netflix
+ * Splash demo does, and the N writes its own three pieces (left stem up, diagonal down,
+ * right stem up). Black ellipses give the word Netflix's curved edges.
+ *
+ * The N intro follows the original stylesheet's selectors and keyframes:
  * - The N is three letter pieces ("helpers"): the stems are rotated 180° and the diagonal
  *   -19.5°. Each holds a brush that wipes the stroke away (`brush-moving`), and they are
  *   staggered by their `animation-delay`.
@@ -113,12 +143,19 @@ fun NetflixIntroAnimation() {
       // The zoom draws far outside the logo box; keep it on this page.
       .clipToBounds()
   ) {
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      val side = minOf(LOGO_SIZE, maxWidth, maxHeight)
-      NetflixIntro(timeMs = { timeMs.toLong() }, modifier = Modifier.size(side))
-    }
+    Column(Modifier.fillMaxSize()) {
+      // The logo gets the space above the controls; its zoom still fills the whole page.
+      BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val side = minOf(LOGO_SIZE, maxWidth, maxHeight)
+        // Fit the whole word on screen while it is being written.
+        val wordScale = minOf(MAX_WORD_SCALE, (maxWidth * 0.88f) / (side * (WORD_WIDTH / 300f)))
+        NetflixIntro(
+          timeMs = { timeMs.toLong() },
+          wordScale = wordScale,
+          modifier = Modifier.size(side),
+        )
+      }
 
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
       PlaybackControls(
         timeMs = { timeMs },
         playing = playing,
@@ -144,26 +181,73 @@ fun NetflixIntroAnimation() {
 }
 
 /**
- * The animated logo box (`netflixintro[letter=N]`) at timeline position [timeMs].
+ * The animated logo box (`netflixintro[letter=N]`) at timeline position [timeMs]. The
+ * wordmark draws outside the box, at [wordScale] of the N's final size.
  * See [NetflixIntroAnimation].
  */
 @Composable
-fun NetflixIntro(timeMs: () -> Long, modifier: Modifier = Modifier) {
+fun NetflixIntro(timeMs: () -> Long, wordScale: Float, modifier: Modifier = Modifier) {
   Spacer(
     modifier
       .graphicsLayer {
-        val zoom = 1f + (ZOOM_END_SCALE - 1f) * cssProgress(timeMs(), 500, 3500, CssEaseIn)
+        val introTime = timeMs() - INTRO_START_MS
+        val zoom = 1f + (ZOOM_END_SCALE - 1f) * cssProgress(introTime, 500, 3500, CssEaseIn)
         scaleX = zoom
         scaleY = zoom
         transformOrigin = TransformOrigin(0.3f, 0.5f)
-        // overflow: hidden
-        clip = true
       }
       .drawWithCache {
-        val letter = LetterN(size)
-        onDrawBehind { letter.draw(this, timeMs()) }
+        val intro = IntroScene(size)
+        onDrawBehind { intro.draw(this, timeMs(), wordScale) }
       }
   )
+}
+
+/** Everything in the logo box: the wordmark, the merge into the N, then the N intro. */
+private class IntroScene(size: Size) {
+  private val unit = size.width / 300f
+  private val letterN = LetterN(size)
+  private val wordmark = NetflixWordmark(unit)
+  private val nWritten = FloatArray(3)
+
+  /** Start of stroke [stroke] of letter [letter] (0 is the N). */
+  private fun strokeStart(letter: Int, stroke: Int) = letter * LETTER_STAGGER_MS + stroke * STROKE_MS
+
+  private val etflixProgress: (Int, Int) -> Float = { letter, stroke -> written(letter + 1, stroke) }
+  private var time = 0L
+
+  private fun written(letter: Int, stroke: Int) =
+    cssProgress(time, strokeStart(letter, stroke), STROKE_MS)
+
+  fun draw(scope: DrawScope, t: Long, wordScale: Float) = with(scope) {
+    time = t
+    if (t >= INTRO_START_MS) {
+      letterN.draw(this, t - INTRO_START_MS)
+      return@with
+    }
+
+    // Camera: from the whole word at wordScale to the N at 1x, centred in the box.
+    val merge = cssProgress(t, MERGE_START_MS, MERGE_MS, CssEaseInOut)
+    val scale = wordScale + (1f - wordScale) * merge
+    val centerX = (WORD_CENTER + (150f - WORD_CENTER) * merge) * unit
+    val half = 150f * unit
+    withTransform({
+      translate(half, half)
+      scale(scale, scale, pivot = Offset.Zero)
+      translate(-centerX, -half)
+    }) {
+      // Letters slide behind the N and are gone a little before the camera settles.
+      wordmark.draw(
+        this,
+        strokeProgress = etflixProgress,
+        slide = merge,
+        alpha = 1f - cssProgress(t, MERGE_START_MS, MERGE_MS * 7 / 10),
+      )
+      for (i in 0 until 3) nWritten[i] = written(0, i)
+      letterN.draw(this, 0L, nWritten)
+      drawWordCurve(unit, alpha = 1f - merge)
+    }
+  }
 }
 
 /**
@@ -203,7 +287,7 @@ private fun PlaybackControls(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      TextButton(onClick = { onSeek(time - FRAME_MS) }, colors = buttonColors) { Text("◀ Frame") }
+      TextButton(onClick = { onSeek(time - FRAME_MS) }, colors = buttonColors) { Text("◀") }
       TextButton(onClick = onPlayPause, colors = buttonColors) {
         Text(
           when {
@@ -213,12 +297,14 @@ private fun PlaybackControls(
           }
         )
       }
-      TextButton(onClick = { onSeek(time + FRAME_MS) }, colors = buttonColors) { Text("Frame ▶") }
+      TextButton(onClick = { onSeek(time + FRAME_MS) }, colors = buttonColors) { Text("▶") }
       TextButton(onClick = onSpeed, colors = buttonColors) { Text("${formatSpeed(speed)}×") }
       Text(
         "${formatSeconds(time)} / ${formatSeconds(TIMELINE_END_MS)}",
         color = Color.White.copy(alpha = 0.8f),
         fontSize = 12.sp,
+        maxLines = 1,
+        softWrap = false,
       )
     }
   }
@@ -241,6 +327,9 @@ private class Helper(
   val size: Size,
   val rotation: Float,
   val clip: Boolean,
+  /** Fractions of its height, from its local top, that writing it goes between. */
+  val writeFrom: Float = 0f,
+  val writeTo: Float = 1f,
 )
 
 /** Geometry of `netflixintro[letter=N]` for a logo box of [size]. */
@@ -255,8 +344,11 @@ private class LetterN(size: Size) {
   // Right stem.
   private val helper2 = Helper(0.578f * w, 0f, Size(0.195f * w, h), 180f, clip = true)
 
-  // Diagonal.
-  private val helper3 = Helper(0.405f * w, -0.25f * h, Size(0.19f * w, 1.5f * h), -19.5f, clip = true)
+  // Diagonal. Only its middle two thirds are inside the box, so that is the part written.
+  private val helper3 = Helper(
+    0.405f * w, -0.25f * h, Size(0.19f * w, 1.5f * h), -19.5f, clip = true,
+    writeFrom = 1f / 6f, writeTo = 5f / 6f,
+  )
 
   // helper-1's bristles hang lower and longer (bottom: 0; height: 40%).
   private val brush1 = EffectBrush(helper1.size, unit, furTop = 0.6f, furBottom = 1f)
@@ -268,18 +360,24 @@ private class LetterN(size: Size) {
   private val curveTopLeft = Offset(-0.25f * w, 0.97f * h)
   private val curveSize = Size(1.5f * w, 0.3f * h)
 
-  fun draw(scope: DrawScope, t: Long) = with(scope) {
-    inHelper(helper1) {
-      val fill = 0.5f * (1f - cssProgress(t, 600, 2000))
-      drawRect(NetflixRed.copy(alpha = fill), size = helper1.size)
-      brush1.draw(this, cssProgress(t, 1200, 2500))
-      lumieres.draw(this, t, opacity = cssProgress(t, 1600, 2000))
+  /**
+   * Draws the N at intro time [t], clipped to its box (`overflow: hidden`). [written], if
+   * given, is how much of the left stem, diagonal and right stem has been written (0..1).
+   */
+  fun draw(scope: DrawScope, t: Long, written: FloatArray? = null) = with(scope) {
+    clipRect(0f, 0f, w, h) {
+      inHelper(helper1, written?.get(0) ?: 1f) {
+        val fill = 0.5f * (1f - cssProgress(t, 600, 2000))
+        drawRect(NetflixRed.copy(alpha = fill), size = helper1.size)
+        brush1.draw(this, cssProgress(t, 1200, 2500))
+        lumieres.draw(this, t, opacity = cssProgress(t, 1600, 2000))
+      }
+      inHelper(helper2, written?.get(2) ?: 1f) { brush2.draw(this, cssProgress(t, 500, 2000)) }
+      inHelper(helper3, written?.get(1) ?: 1f, beforeClip = { drawDiagonalShadow() }) {
+        brush3.draw(this, cssProgress(t, 800, 2000))
+      }
+      drawOval(Color.Black, topLeft = curveTopLeft, size = curveSize)
     }
-    inHelper(helper2) { brush2.draw(this, cssProgress(t, 500, 2000)) }
-    inHelper(helper3, beforeClip = { drawDiagonalShadow() }) {
-      brush3.draw(this, cssProgress(t, 800, 2000))
-    }
-    drawOval(Color.Black, topLeft = curveTopLeft, size = curveSize)
   }
 
   // helper-3's box-shadow (0 0 35px -12px rgba(0, 0, 0, .4)) darkens the stems along the
@@ -301,19 +399,27 @@ private class LetterN(size: Size) {
 
   /**
    * Draws [block] in [helper]'s coordinates, clipped to it if `overflow: hidden`.
-   * [beforeClip] draws there first, unclipped.
+   * [beforeClip] draws there first, unclipped. While [written] < 1 only that much of the
+   * piece is shown, measured along its length from its local top.
    */
   private inline fun DrawScope.inHelper(
     helper: Helper,
+    written: Float,
     beforeClip: DrawScope.() -> Unit = {},
-    block: DrawScope.() -> Unit,
+    crossinline block: DrawScope.() -> Unit,
   ) {
+    if (written <= 0f) return
     withTransform({
       translate(helper.left, helper.top)
       rotate(helper.rotation, pivot = Offset(helper.size.width / 2f, helper.size.height / 2f))
+      if (written < 1f) {
+        val reach = helper.writeFrom + (helper.writeTo - helper.writeFrom) * written
+        val width = helper.size.width
+        clipRect(-width * 2f, 0f, width * 3f, helper.size.height * reach)
+      }
     }) {
       beforeClip()
-      if (helper.clip) clipRect(0f, 0f, helper.size.width, helper.size.height, block = block)
+      if (helper.clip) clipRect(0f, 0f, helper.size.width, helper.size.height) { block() }
       else block()
     }
   }
