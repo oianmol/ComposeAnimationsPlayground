@@ -1,252 +1,320 @@
 package dev.baseio.composeplayground.ui.animations
 
-import androidx.compose.animation.Animatable
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.Slider
+import androidx.compose.material.SliderDefaults
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.times
+import androidx.compose.ui.unit.sp
 import dev.baseio.composeplayground.contributors.AnmolVerma
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.CssEaseIn
 import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.EffectBrush
 import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.EffectLumieres
-import kotlinx.coroutines.launch
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.NetflixRed
+import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.cssProgress
 
-/** Netflix red, shared with the brush effect in `netflixanim`. */
-val baseColor = Color(0xffe40913)
+/** Size of the logo box: 300 CSS px in the original, so 300dp, shrunk to fit small screens. */
+private val LOGO_SIZE = 300.dp
+
+/** `zoom-in` scales the logo 15x. */
+private const val ZOOM_END_SCALE = 15f
+
+/** helper-3's shadow where it meets the diagonal's edge. */
+private val Shadow = Color(0f, 0f, 0f, 0.1f)
+
+/** By this time every animation has finished (the last lamp twin ends at ~7.35s). */
+private const val TIMELINE_END_MS = 7400f
+
+/** One step of the frame buttons: a 60fps frame. */
+private const val FRAME_MS = 1000f / 60f
+
+/** Playback speeds the speed button cycles through. */
+private val SPEEDS = listOf(1f, 0.5f, 0.25f)
 
 /**
- * Size of the "N" box before zooming. Note: this is 300 *pixels* converted to dp (as in the
- * original port), so the logo is physically smaller on high-density screens.
- */
-private const val N_BOX_SIZE_PX = 300f
-
-/** Final scale of the zoom-in; the N grows until the screen is filled with the light strips. */
-private const val ZOOM_END_SCALE = 16f
-
-/**
- * Netflix "N" intro: the three strokes of the N are painted by brushes made of many thin
- * gradient strips, then the camera zooms deep into the left stroke where coloured lights
- * ("lumieres") streak outwards.
+ * Netflix "N" intro, ported from Claudio Bonfati's pure-CSS version, with playback controls
+ * (play/pause, seek, frame step, speed) for inspecting it frame by frame.
  *
- * Techniques:
- * - Several remembered [Animatable]s launched in parallel from one [LaunchedEffect], each
- *   timed with a [keyframes] spec (with `delayMillis`) to sequence the intro.
- * - Animated `Color` via `androidx.compose.animation.Animatable(Color)`.
- * - `graphicsLayer { }` scale/translation, read in the layer block so per-frame values do not
- *   trigger recomposition.
- * - Layering rotated/offset boxes and `Brush.linearGradient` strips to mimic the CSS original.
+ * Every part follows the original stylesheet's selectors and keyframes:
+ * - The N is three letter pieces ("helpers"): the stems are rotated 180° and the diagonal
+ *   -19.5°. Each holds a brush that wipes the stroke away (`brush-moving`), and they are
+ *   staggered by their `animation-delay`.
+ * - The left stem's translucent red fill fades (`fading-lumieres-box`) to reveal coloured
+ *   light strips (`effect-lumieres`) that streak sideways.
+ * - The whole logo zooms 15x into the left stem (`zoom-in`, ease-in, origin 30% center).
+ * - A black ellipse (`netflixintro::before`) gives the N its curved bottom edge.
+ *
+ * Techniques: the whole intro is a pure function of one timeline position, so it can be
+ * played, paused or seeked. A `withFrameNanos` loop advances the position while playing.
+ * It is read only in `graphicsLayer` and `drawWithCache` lambdas, so frames redraw without
+ * recomposing. Drawing uses DrawScope transforms (translate/rotate/scale about a pivot),
+ * clipping, gradients and an alpha layer.
  *
  * Inspiration
  * https://dev.to/claudiobonfati/netflix-intro-animation-pure-css-1m0c
  */
 @Composable
 fun NetflixIntroAnimation() {
+  var timeMs by remember { mutableStateOf(0f) }
+  var playing by remember { mutableStateOf(true) }
+  var speed by remember { mutableStateOf(SPEEDS.first()) }
 
-  // body
+  LaunchedEffect(playing, speed) {
+    if (!playing) return@LaunchedEffect
+    if (timeMs >= TIMELINE_END_MS) timeMs = 0f
+    var last = withFrameNanos { it }
+    while (timeMs < TIMELINE_END_MS) {
+      withFrameNanos { now ->
+        timeMs = (timeMs + (now - last) / 1_000_000f * speed).coerceAtMost(TIMELINE_END_MS)
+        last = now
+      }
+    }
+    playing = false
+  }
+
   Box(
     modifier = Modifier
       .fillMaxSize()
       .background(Color.Black)
+      // The zoom draws far outside the logo box; keep it on this page.
+      .clipToBounds()
   ) {
-    //container
-    Column(
-      modifier = Modifier.fillMaxSize(),
-      verticalArrangement = Arrangement.Center,
-      horizontalAlignment = Alignment.CenterHorizontally
-    )
-    {
-      //netflix intro
-      NetflixIntro()
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      val side = minOf(LOGO_SIZE, maxWidth, maxHeight)
+      NetflixIntro(timeMs = { timeMs.toLong() }, modifier = Modifier.size(side))
     }
 
-    Box(
-      modifier = Modifier
-        .align(Alignment.BottomEnd)
-    ) {
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+      PlaybackControls(
+        timeMs = { timeMs },
+        playing = playing,
+        speed = speed,
+        onPlayPause = { playing = !playing },
+        onSeek = { position ->
+          playing = false
+          timeMs = position.coerceIn(0f, TIMELINE_END_MS)
+        },
+        onSpeed = { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size] },
+        modifier = Modifier
+          .align(Alignment.CenterHorizontally)
+          .padding(horizontal = 16.dp)
+          .widthIn(max = 520.dp),
+      )
       AnmolVerma(
         Modifier
+          .align(Alignment.End)
           .padding(24.dp)
-          .align(Alignment.Center)
       )
     }
-
   }
 }
 
 /**
- * The zooming "N" made of three brush strokes. See [NetflixIntroAnimation].
+ * The animated logo box (`netflixintro[letter=N]`) at timeline position [timeMs].
+ * See [NetflixIntroAnimation].
  */
 @Composable
-fun NetflixIntro(modifier: Modifier = Modifier) {
-  val zoomInNetflixBox = remember {
-    Animatable(1f)
-  }
-
-  val fadingLumieresBox = remember {
-    Animatable(baseColor.copy(alpha = 0.5f))
-  }
-
-  val showingLumieres = remember {
-    Animatable(0f)
-  }
-
-  // Vertical progress (0 to -100, i.e. percent) of each brush sliding out of its stroke.
-  val brush1Moving = remember {
-    Animatable(0f)
-  }
-
-  val brush2Moving = remember {
-    Animatable(0f)
-  }
-
-  val brush3Moving = remember {
-    Animatable(0f)
-  }
-
-  // All animations start together; their keyframes' delayMillis do the sequencing:
-  // brush2 (500ms) -> zoom (500ms) -> fade (600ms) -> brush3 (800ms) -> brush1 (1200ms) -> lights (1600ms).
-  LaunchedEffect(Unit) {
-    launch {
-      zoomInNetflixBox.animateTo(ZOOM_END_SCALE, animationSpec = keyframes {
-        durationMillis = 3500
-        delayMillis = 500
-        1f at 0 with LinearEasing
-        5f at 750 with LinearEasing
-        10f at 1750 with LinearEasing
-        ZOOM_END_SCALE at 3500 with LinearEasing
-      })
-    }
-    launch {
-      fadingLumieresBox.animateTo(
-        targetValue = baseColor.copy(alpha = 0f),
-        animationSpec = keyframes {
-          durationMillis = 2000
-          delayMillis = 600
-          baseColor.copy(alpha = 0.5f) at 0 with LinearEasing
-          // Note: this keyframe lies past durationMillis, so the fade only reaches ~0.1 alpha
-          // before Animatable snaps to the target. Kept as-is to preserve the tuned timing.
-          baseColor.copy(alpha = 0f) at 2500 with LinearEasing
-        })
-    }
-    launch {
-      brush1Moving.animateTo(targetValue = -100f, animationSpec = keyframes {
-        durationMillis = 3500
-        delayMillis = 1200
-        0f at 0 with LinearEasing
-        -100f at 3500 with LinearEasing
-      })
-    }
-
-    launch {
-      brush3Moving.animateTo(targetValue = -100f, animationSpec = keyframes {
-        durationMillis = 2500
-        delayMillis = 800
-        0f at 0 with LinearEasing
-        -100f at 2500 with LinearEasing
-      })
-    }
-
-    launch {
-      brush2Moving.animateTo(targetValue = -100f, animationSpec = keyframes {
-        durationMillis = 2500
-        delayMillis = 500
-        0f at 0 with LinearEasing
-        -100f at 2500 with LinearEasing
-      })
-    }
-
-    launch {
-      showingLumieres.animateTo(1f, keyframes {
-        durationMillis = 2500
-        delayMillis = 1600
-        0f at 0 with LinearEasing
-        1f at 2500 with LinearEasing
-      })
-    }
-  }
-
-  val nWidth = with(LocalDensity.current) {
-    N_BOX_SIZE_PX.toDp()
-  }
-
-  val nHeight = with(LocalDensity.current) {
-    N_BOX_SIZE_PX.toDp()
-  }
-
-  // letter N. Offsets/widths below are the percentages from the CSS original.
-  Box(
-    modifier = modifier
-      .width(nWidth)
-      .height(nHeight)
+fun NetflixIntro(timeMs: () -> Long, modifier: Modifier = Modifier) {
+  Spacer(
+    modifier
       .graphicsLayer {
-        scaleX = zoomInNetflixBox.value
-        scaleY = zoomInNetflixBox.value
+        val zoom = 1f + (ZOOM_END_SCALE - 1f) * cssProgress(timeMs(), 500, 3500, CssEaseIn)
+        scaleX = zoom
+        scaleY = zoom
+        transformOrigin = TransformOrigin(0.3f, 0.5f)
+        // overflow: hidden
+        clip = true
       }
+      .drawWithCache {
+        val letter = LetterN(size)
+        onDrawBehind { letter.draw(this, timeMs()) }
+      }
+  )
+}
+
+/**
+ * Play/pause, frame step, speed and a seek bar for the intro's timeline. [timeMs] is read
+ * here, so only this bar recomposes while the animation plays.
+ */
+@Composable
+private fun PlaybackControls(
+  timeMs: () -> Float,
+  playing: Boolean,
+  speed: Float,
+  onPlayPause: () -> Unit,
+  onSeek: (Float) -> Unit,
+  onSpeed: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val time = timeMs()
+  val buttonColors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+
+  Column(
+    modifier
+      .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+      .padding(horizontal = 12.dp, vertical = 4.dp)
   ) {
-    // Left stem (with the lights hidden behind it).
-    EffectBrushWithLumieres(
-      modifier = Modifier
-        .fillMaxWidth(0.195f)
-        .fillMaxHeight()
-        .offset(x = (22.4 / 100).times(nWidth), y = 0.dp)
-        .rotate(180f)
-        .background(fadingLumieresBox.value),
-      brushMoving = brush1Moving,
-      showingLumieres = showingLumieres,
-      nWidth = nWidth
+    Slider(
+      value = time,
+      onValueChange = onSeek,
+      valueRange = 0f..TIMELINE_END_MS,
+      colors = SliderDefaults.colors(
+        thumbColor = NetflixRed,
+        activeTrackColor = NetflixRed,
+        inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+      ),
     )
-
-    // Right stem.
-    EffectBrush(
-      brushMoving = brush2Moving,
-      nWidth = nWidth,
-      modifier = Modifier
-        .fillMaxWidth(0.19f)
-        .fillMaxHeight()
-        .offset(x = (57.8 / 100).times(nWidth), y = 0.dp)
-        .rotate(180f)
-    )
-
-    // Diagonal.
-    EffectBrush(
-      brushMoving = brush3Moving,
-      nWidth = nWidth,
-      modifier = Modifier
-        .fillMaxWidth(0.19f)
-        // fillMaxHeight fractions above 1 are clamped to the parent's max height.
-        .fillMaxHeight(1.5f)
-        // The CSS original also shifts this stroke up by 25%; the port computed that with
-        // integer division (-25 / 100 == 0), so no vertical offset was ever applied. Kept at 0
-        // to preserve the current look.
-        .offset(x = (40.5 / 100).times(nWidth), y = 0.dp)
-        .rotate(-19.5f)
-    )
+    Row(
+      Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      TextButton(onClick = { onSeek(time - FRAME_MS) }, colors = buttonColors) { Text("◀ Frame") }
+      TextButton(onClick = onPlayPause, colors = buttonColors) {
+        Text(
+          when {
+            playing -> "Pause"
+            time >= TIMELINE_END_MS -> "Replay"
+            else -> "Play"
+          }
+        )
+      }
+      TextButton(onClick = { onSeek(time + FRAME_MS) }, colors = buttonColors) { Text("Frame ▶") }
+      TextButton(onClick = onSpeed, colors = buttonColors) { Text("${formatSpeed(speed)}×") }
+      Text(
+        "${formatSeconds(time)} / ${formatSeconds(TIMELINE_END_MS)}",
+        color = Color.White.copy(alpha = 0.8f),
+        fontSize = 12.sp,
+      )
+    }
   }
 }
 
-@Composable
-private fun EffectBrushWithLumieres(
-  modifier: Modifier = Modifier,
-  brushMoving: Animatable<Float, AnimationVector1D>,
-  showingLumieres: Animatable<Float, AnimationVector1D>,
-  nWidth: Dp
-) {
-  EffectBrush(brushMoving = brushMoving, nWidth = nWidth, modifier = modifier)
+/** 1234.5 ms -> "1.23s" (no String.format in common code). */
+private fun formatSeconds(ms: Float): String {
+  val hundredths = (ms / 10f).toInt()
+  return "${hundredths / 100}.${(hundredths % 100).toString().padStart(2, '0')}s"
+}
 
-  EffectLumieres(
-    showingLumieres, Modifier
-      .fillMaxWidth(0.195f)
-      .fillMaxHeight()
-      .offset(x = (22.4 / 100).times(nWidth), y = 0.dp)
+private fun formatSpeed(speed: Float): String =
+  if (speed == speed.toInt().toFloat()) speed.toInt().toString() else speed.toString()
+
+
+/** A positioned, rotated letter piece (`.helper-N`). Rotation is about its centre. */
+private class Helper(
+  val left: Float,
+  val top: Float,
+  val size: Size,
+  val rotation: Float,
+  val clip: Boolean,
+)
+
+/** Geometry of `netflixintro[letter=N]` for a logo box of [size]. */
+private class LetterN(size: Size) {
+  private val w = size.width
+  private val h = size.height
+  private val unit = w / 300f
+
+  // Left stem; not clipped, so its lights can spread across the logo.
+  private val helper1 = Helper(0.224f * w, 0f, Size(0.195f * w, h), 180f, clip = false)
+
+  // Right stem.
+  private val helper2 = Helper(0.578f * w, 0f, Size(0.195f * w, h), 180f, clip = true)
+
+  // Diagonal.
+  private val helper3 = Helper(0.405f * w, -0.25f * h, Size(0.19f * w, 1.5f * h), -19.5f, clip = true)
+
+  // helper-1's bristles hang lower and longer (bottom: 0; height: 40%).
+  private val brush1 = EffectBrush(helper1.size, unit, furTop = 0.6f, furBottom = 1f)
+  private val brush2 = EffectBrush(helper2.size, unit)
+  private val brush3 = EffectBrush(helper3.size, unit)
+  private val lumieres = EffectLumieres(helper1.size, unit)
+
+  // netflixintro::before: width 150%, height 30%, left -25%, bottom -27%.
+  private val curveTopLeft = Offset(-0.25f * w, 0.97f * h)
+  private val curveSize = Size(1.5f * w, 0.3f * h)
+
+  fun draw(scope: DrawScope, t: Long) = with(scope) {
+    inHelper(helper1) {
+      val fill = 0.5f * (1f - cssProgress(t, 600, 2000))
+      drawRect(NetflixRed.copy(alpha = fill), size = helper1.size)
+      brush1.draw(this, cssProgress(t, 1200, 2500))
+      lumieres.draw(this, t, opacity = cssProgress(t, 1600, 2000))
+    }
+    inHelper(helper2) { brush2.draw(this, cssProgress(t, 500, 2000)) }
+    inHelper(helper3, beforeClip = { drawDiagonalShadow() }) {
+      brush3.draw(this, cssProgress(t, 800, 2000))
+    }
+    drawOval(Color.Black, topLeft = curveTopLeft, size = curveSize)
+  }
+
+  // helper-3's box-shadow (0 0 35px -12px rgba(0, 0, 0, .4)) darkens the stems along the
+  // diagonal's edges. Only its sides show inside the logo.
+  private val shadowWidth = 23f * unit
+  private val leftShadow = Brush.horizontalGradient(
+    0f to Color.Transparent, 1f to Shadow, startX = -shadowWidth, endX = 0f
   )
+  private val rightShadow = Brush.horizontalGradient(
+    0f to Shadow, 1f to Color.Transparent,
+    startX = helper3.size.width, endX = helper3.size.width + shadowWidth,
+  )
+
+  private fun DrawScope.drawDiagonalShadow() {
+    val shadowSize = Size(shadowWidth, helper3.size.height)
+    drawRect(leftShadow, Offset(-shadowWidth, 0f), shadowSize)
+    drawRect(rightShadow, Offset(helper3.size.width, 0f), shadowSize)
+  }
+
+  /**
+   * Draws [block] in [helper]'s coordinates, clipped to it if `overflow: hidden`.
+   * [beforeClip] draws there first, unclipped.
+   */
+  private inline fun DrawScope.inHelper(
+    helper: Helper,
+    beforeClip: DrawScope.() -> Unit = {},
+    block: DrawScope.() -> Unit,
+  ) {
+    withTransform({
+      translate(helper.left, helper.top)
+      rotate(helper.rotation, pivot = Offset(helper.size.width / 2f, helper.size.height / 2f))
+    }) {
+      beforeClip()
+      if (helper.clip) clipRect(0f, 0f, helper.size.width, helper.size.height, block = block)
+      else block()
+    }
+  }
 }
