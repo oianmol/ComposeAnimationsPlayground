@@ -1,410 +1,114 @@
 package dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import dev.baseio.common.LocalWindow
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import dev.baseio.composeplayground.ui.animations.baseColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 
-/** Width of one brush relative to the "N" box (the strokes use `fillMaxWidth(0.19f)`). */
-private const val BRUSH_WIDTH_FRACTION = 0.19f
+/** Netflix red, `#e40913`. */
+internal val NetflixRed = Color(0xffe40913)
+
+private val Red = NetflixRed
+private val Clear = Color(0f, 0f, 0f, 0f)
 
 /**
- * One stroke of the Netflix "N", built from [brushFurList]: many thin vertical strips, each
- * with its own red-to-transparent gradient, so the stroke edge looks like brush bristles.
+ * One stroke's `.effect-brush`, sized for a letter piece ("helper") of [helperSize].
  *
- * [brushMoving] goes from 0 to -100 (percent). It slides the whole brush and, scaled to the
- * screen height, every strip, which makes the stroke "paint" itself in/out. Values are read
- * inside `graphicsLayer { }` so the animation only invalidates the layer, not composition.
+ * Matches the CSS: the brush is 3x as tall as its helper and clipped to its own bounds.
+ * The top 70% is solid red with a soft red glow below it (`box-shadow: 0 0 29px 24px`).
+ * Under that hang the [FURS]: thin bristles fading from red to transparent, laid out
+ * between [furTop] and [furBottom] (fractions of the brush height). Sliding the brush up
+ * by its full height (`brush-moving`) leaves only the bristle tails over the helper, so
+ * the stroke looks like it is being wiped away with a brush.
  *
- * @param nWidth width of the whole "N" box; strip offsets are percentages of one brush width.
+ * Geometry and gradients are built once per size, so drawing a frame allocates nothing.
+ *
+ * @param unit size of one CSS pixel (the CSS logo is 300px wide).
  */
-@Composable
-fun EffectBrush(
-  brushMoving: Animatable<Float, AnimationVector1D>,
-  nWidth: Dp,
-  modifier: Modifier = Modifier,
+internal class EffectBrush(
+  helperSize: Size,
+  unit: Float,
+  furTop: Float = 0.6f,
+  furBottom: Float = 0.9f,
 ) {
+  private val width = helperSize.width
+  private val height = helperSize.height * 3f
+  private val blockHeight = height * 0.7f
 
-  val brushList = remember { brushFurList.reversed() }
+  // Rough match for the blurred box-shadow: solid just inside the block's edge, fading out
+  // 24px (spread) + 29px (blur) below it.
+  private val glowTop = blockHeight - 5f * unit
+  private val glowBottom = blockHeight + 53f * unit
+  private val glow = Brush.verticalGradient(
+    0f to Red, 1f to Clear, startY = glowTop, endY = glowBottom
+  )
 
-  val density = LocalDensity.current
-  val height = with(density) { LocalWindow.current.screenHeightDp.toPx() }
-  val brushWidthPx = with(density) { nWidth.toPx() * BRUSH_WIDTH_FRACTION }
-
-  Box(
-    modifier = modifier
-      // Note: the container is translated by the raw value (in px) in addition to each strip
-      // being translated by a screen-height percentage below. Kept as in the original tuning.
-      .graphicsLayer { translationY = brushMoving.value }
-  ) {
-    brushList.forEach { brushFur ->
-      val xOffset = (brushFur.left / 100) * brushWidthPx
-      Box(
-        modifier = Modifier
-          // Fur widths come from CSS percentages but are interpreted as px here.
-          .width(with(density) { brushFur.width.toDp() })
-          .offset { IntOffset(xOffset.toInt(), 0) }
-          .fillMaxHeight()
-          .graphicsLayer { translationY = brushMoving.value * (height / 100) }
-          .background(brushFur.background)
-      )
-    }
-
+  private val furTopY = height * furTop
+  private val furHeight = height * (furBottom - furTop)
+  private val furStrips = FURS.map { fur ->
+    FurStrip(
+      x = fur.left / 100f * width,
+      width = fur.width / 100f * width,
+      brush = Brush.verticalGradient(*fur.stops, startY = furTopY, endY = furTopY + furHeight),
+    )
   }
+
+  /** Draws the brush in its helper's coordinates, [progress] (0..1) of the way out. */
+  fun draw(scope: DrawScope, progress: Float) = with(scope) {
+    translate(top = -height * progress) {
+      clipRect(0f, 0f, width, height) {
+        drawRect(Red, size = Size(width, blockHeight))
+        drawRect(glow, topLeft = Offset(0f, glowTop), size = Size(width, glowBottom - glowTop))
+        furStrips.forEach { strip ->
+          drawRect(strip.brush, Offset(strip.x, furTopY), Size(strip.width, furHeight))
+        }
+      }
+    }
+  }
+
+  private class FurStrip(val x: Float, val width: Float, val brush: Brush)
 }
 
 /**
- * Bristles of a brush stroke, ported from the CSS original. Each entry's gradient stops are
- * (fraction, color) pairs going from solid [baseColor] to transparent.
+ * One bristle (`.fur-N`): horizontal position and width as a percentage of the brush
+ * width, plus its top-to-bottom gradient stops.
  */
-val brushFurList: List<BrushFurModel> = mutableListOf<BrushFurModel>().apply {
+internal class Fur(val left: Float, val width: Float, val stops: Array<Pair<Float, Color>>)
 
-  add(
-    BrushFurModel(
-      left = 0f, width = 3.8f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(15f / 100, baseColor),
-        Pair(81f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 3.8f, width = 2.8f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(10f / 100, baseColor),
-        Pair(62f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 6.6f, width = 4.8f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(37f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 11.4f, width = 4f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(23f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 15.4f, width = 4f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(15f / 100, baseColor),
-        Pair(86f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 19.4f, width = 2.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(27f / 100, baseColor),
-        Pair(89f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 21.9f, width = 4f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(20f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 25.9f, width = 2f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(30f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 27.9f, width = 4f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(35f / 100, baseColor),
-        Pair(95f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 31.9f, width = 3.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(39f / 100, baseColor),
-        Pair(95f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 35.4f, width = 2f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(34f / 100, baseColor),
-        Pair(95f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 37.4f, width = 2.6f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(22f / 100, baseColor),
-        Pair(95f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 40f, width = 6f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(47f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 46f, width = 2f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(36f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 48f, width = 5.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(29f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 53.5f, width = 3f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(39f / 100, baseColor),
-        Pair(95f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 56.5f, width = 4.1f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(45f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 60.6f, width = 2.4f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(34f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 63f, width = 4f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(47f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-
-  add(
-    BrushFurModel(
-      left = 67f, width = 1.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(27f / 100, baseColor),
-        Pair(95f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 68.5f, width = 2.8f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(37f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 71.3f, width = 2.3f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(9f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 73.6f, width = 2.2f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(28f / 100, baseColor),
-        Pair(92f / 100, Color(0, 0, 0, 0)),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 75.8f, width = 1f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(37f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 76.8f, width = 2.1f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(28f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 78.9f, width = 4.1f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(21f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 83f, width = 2.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(21f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 85.5f, width = 4.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(39f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 90f, width = 2.8f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(30f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 92.8f, width = 3.5f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(19f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-  add(
-    BrushFurModel(
-      left = 96.3f, width = 3.7f,
-      background = Brush.linearGradient(
-        Pair(0f / 100, baseColor),
-        Pair(37f / 100, baseColor),
-        Pair(100f / 100, Color(0, 0, 0, 0))
-      )
-    )
-  )
-}
+/** The 31 bristles from the CSS original, in order. */
+internal val FURS: List<Fur> = listOf(
+  Fur(left = 0f, width = 3.8f, stops = arrayOf(0f to Red, 0.15f to Red, 0.81f to Clear, 1f to Clear)),
+  Fur(left = 3.8f, width = 2.8f, stops = arrayOf(0f to Red, 0.1f to Red, 0.62f to Clear, 1f to Clear)),
+  Fur(left = 6.6f, width = 4.8f, stops = arrayOf(0f to Red, 0.37f to Red, 1f to Clear)),
+  Fur(left = 11.4f, width = 4f, stops = arrayOf(0f to Red, 0.23f to Red, 1f to Clear)),
+  Fur(left = 15.4f, width = 4f, stops = arrayOf(0f to Red, 0.15f to Red, 0.86f to Clear, 1f to Clear)),
+  Fur(left = 19.4f, width = 2.5f, stops = arrayOf(0f to Red, 0.27f to Red, 0.89f to Clear, 1f to Clear)),
+  Fur(left = 21.9f, width = 4f, stops = arrayOf(0f to Red, 0.2f to Red, 1f to Clear)),
+  Fur(left = 25.9f, width = 2f, stops = arrayOf(0f to Red, 0.3f to Red, 1f to Clear)),
+  Fur(left = 27.9f, width = 4f, stops = arrayOf(0f to Red, 0.35f to Red, 0.95f to Clear, 1f to Clear)),
+  Fur(left = 31.9f, width = 3.5f, stops = arrayOf(0f to Red, 0.39f to Red, 0.95f to Clear, 1f to Clear)),
+  Fur(left = 35.4f, width = 2f, stops = arrayOf(0f to Red, 0.34f to Red, 0.95f to Clear, 1f to Clear)),
+  Fur(left = 37.4f, width = 2.6f, stops = arrayOf(0f to Red, 0.22f to Red, 0.95f to Clear, 1f to Clear)),
+  Fur(left = 40f, width = 6f, stops = arrayOf(0f to Red, 0.47f to Red, 1f to Clear)),
+  Fur(left = 46f, width = 2f, stops = arrayOf(0f to Red, 0.36f to Red, 1f to Clear)),
+  Fur(left = 48f, width = 5.5f, stops = arrayOf(0f to Red, 0.29f to Red, 1f to Clear)),
+  Fur(left = 53.5f, width = 3f, stops = arrayOf(0f to Red, 0.39f to Red, 0.95f to Clear, 1f to Clear)),
+  Fur(left = 56.5f, width = 4.1f, stops = arrayOf(0f to Red, 0.45f to Red, 1f to Clear)),
+  Fur(left = 60.6f, width = 2.4f, stops = arrayOf(0f to Red, 0.34f to Red, 1f to Clear)),
+  Fur(left = 63f, width = 4f, stops = arrayOf(0f to Red, 0.47f to Red, 1f to Clear)),
+  Fur(left = 67f, width = 1.5f, stops = arrayOf(0f to Red, 0.27f to Red, 0.95f to Clear, 1f to Clear)),
+  Fur(left = 68.5f, width = 2.8f, stops = arrayOf(0f to Red, 0.37f to Red, 1f to Clear)),
+  Fur(left = 71.3f, width = 2.3f, stops = arrayOf(0f to Red, 0.09f to Red, 1f to Clear)),
+  Fur(left = 73.6f, width = 2.2f, stops = arrayOf(0f to Red, 0.28f to Red, 0.92f to Clear, 1f to Clear)),
+  Fur(left = 75.8f, width = 1f, stops = arrayOf(0f to Red, 0.37f to Red, 1f to Clear)),
+  Fur(left = 76.8f, width = 2.1f, stops = arrayOf(0f to Red, 0.28f to Red, 1f to Clear)),
+  Fur(left = 78.9f, width = 4.1f, stops = arrayOf(0f to Red, 0.34f to Red, 1f to Clear)),
+  Fur(left = 83f, width = 2.5f, stops = arrayOf(0f to Red, 0.21f to Red, 1f to Clear)),
+  Fur(left = 85.5f, width = 4.5f, stops = arrayOf(0f to Red, 0.39f to Red, 1f to Clear)),
+  Fur(left = 90f, width = 2.8f, stops = arrayOf(0f to Red, 0.3f to Red, 1f to Clear)),
+  Fur(left = 92.8f, width = 3.5f, stops = arrayOf(0f to Red, 0.19f to Red, 1f to Clear)),
+  Fur(left = 96.3f, width = 3.7f, stops = arrayOf(0f to Red, 0.37f to Red, 1f to Clear)),
+)

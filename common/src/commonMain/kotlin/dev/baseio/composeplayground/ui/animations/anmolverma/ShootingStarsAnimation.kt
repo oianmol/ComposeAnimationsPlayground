@@ -15,7 +15,7 @@ import dev.baseio.common.LocalWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import dev.baseio.composeplayground.ui.animations.anmolverma.netflixanim.random
+import kotlin.random.Random
 
 /** Duration (ms) of one shooting-star pass, excluding the star's random start delay. */
 private const val ShootingDurationMillis = 3000
@@ -25,6 +25,9 @@ private const val StarCount = 5
 
 /** Max random start delay (ms) per star, so the stars don't all fire together. */
 private const val MaxStarDelayMillis = 9999
+
+/** Seeded so the star field is laid out the same way on every run. */
+private val random = Random(500)
 
 /**
  * Shooting stars streaking diagonally across a radial-gradient night sky.
